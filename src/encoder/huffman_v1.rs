@@ -20,7 +20,7 @@ struct Node {
 #[derive(Clone, Default)]
 pub struct HuffmanEncoderV1 {
     offset: i32,
-    /// nodes[0] is the root; children are indices into `nodes`.
+    /// `nodes[0]` is the root; children are indices into `nodes`.
     nodes: Vec<Node>,
 }
 

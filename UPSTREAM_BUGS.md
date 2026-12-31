@@ -345,7 +345,8 @@ exits with 0 and reports a ratio and errors for 12000 values.
 - Port: fixed
 
 For types that are neither integer nor floating point, such as h5py's `bool`, the 3.3.2 filter left the element count in
-`cd_values` at 0 and stored all chunks raw. Only raw chunks of less than 160 bytes are recognized.
+`cd_values` as it was, 0 or 1 if they come from its `cdvalueHelper`, and stored all chunks raw. Only
+raw chunks of less than 160 bytes are recognized.
 
 Reproduction: a file made by hand after the 3.3.2 source: `bool`, chunks of 1000. "chunk is not in a data format this
 SZ3 reads". Files written by the 3.3.2 filter itself behave the same.
@@ -787,3 +788,22 @@ errors up to 11.25.
 
 Suggested fix: keep those of the last block decompressed apart from those of compression, starting with 0. After `load`,
 compression has to go on from the last coefficients loaded.
+
+### SZ3-B043: MDZ_Compress takes PSNR, norm and combined bounds for absolute ones
+- Type: validation
+- Effect: wrong-result
+- Trigger: option
+- Severity: medium
+- Security: no
+- Evidence: reproduced
+- Location: tools/mdz/include/mdz.hpp:425, MDZ_Compress
+- Upstream: found in 36430a96a491; latest checked: 36430a96a491 (2026-12-31); reported: no
+- Port: fixed
+
+It only looks for EB_ABS and EB_REL. With the other modes `absErrorBound` counts as it is, with no message. The `mdz`
+program offers just these two, so this concerns those who use the header.
+
+Reproduction: 100 x 300 `float`, `sin(.01 i)`, `absErrorBound` 0.1, `relErrorBound` 1e-5, EB_ABS_AND_REL, batches of
+10, method 2. The largest error is 0.09998, and should be 2e-5. EB_PSNR with 100 gives a PSNR of 30.8.
+
+Suggested fix: call `calAbsErrorBound` for each batch, with the size of all data for the norm, or refuse these modes.

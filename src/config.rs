@@ -1,6 +1,8 @@
 //! Compression configuration, its binary serialization (stored after every stream) and the INI
 //! format the `sz3` tool reads.
 
+use std::io::Read;
+
 use crate::bytes::{ByteWriter, Reader, bytes2vector, vector_bit_width, vector2bytes};
 use crate::error::{Error, Result, corrupt};
 
@@ -92,8 +94,12 @@ pub struct Config {
     pub sz3_magic_number: u32,
     pub sz3_data_ver: u32,
 
+    /// The number of dimensions. This, `dims` and `num` have to agree: set them with
+    /// [`Config::set_dims`]. Compressing gives an error otherwise.
     pub n: u8,
+    /// The dimensions, the one that varies fastest last.
     pub dims: Vec<usize>,
+    /// The number of values, the product of `dims`.
     pub num: usize,
 
     pub cmpr_algo: u8,
@@ -370,8 +376,18 @@ impl Config {
 
     pub fn load_cfg(&mut self, path: impl AsRef<std::path::Path>) -> Result<()> {
         let path = path.as_ref();
-        let bytes = std::fs::read(path)
+        // Some hundred bytes, unless it is the wrong file.
+        let limit = 1 << 24;
+        let mut bytes = Vec::new();
+        std::fs::File::open(path)
+            .and_then(|f| f.take(limit + 1).read_to_end(&mut bytes))
             .map_err(|e| Error::InvalidArgument(format!("Failed to open INI file: {}: {e}", path.display())))?;
+        if bytes.len() as u64 > limit {
+            return Err(Error::InvalidArgument(format!(
+                "{} is too large for an INI file",
+                path.display()
+            )));
+        }
         // Comments may be in another encoding.
         self.load_ini(&String::from_utf8_lossy(&bytes))
     }

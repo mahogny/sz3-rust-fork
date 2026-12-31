@@ -17,6 +17,7 @@ use crate::kmeans::get_cluster;
 use crate::lossless::{Lossless, Zstd};
 use crate::predictor::{ComposedPredictor, LorenzoPredictor, Predictor, RegressionPredictor};
 use crate::quantizer::{LinearQuantizer, Quantizer};
+use crate::stats::cal_abs_error_bound;
 use crate::types::SzFloat;
 
 pub const COMPRESSOR_NAMES: [&str; 5] = ["VQ", "VQT", "MT", "LR", "TS"];
@@ -414,6 +415,7 @@ pub fn mdz_compress_2d(
     }
     let batch_size = if batch_size == 0 { dims[0] } else { batch_size };
     let method_batch = if method == -1 { 50 } else { 0 };
+    let requested = conf.clone();
     let ts0: Vec<f32> = input[..dims[1]].to_vec();
     let mut levels = (0f32, 0f32, 0i32);
     if method != 2 && method != 3 && method != 4 {
@@ -443,6 +445,14 @@ pub fn mdz_compress_2d(
             conf.rel_error_bound = conf.abs_error_bound / (max - min) as f64;
         } else if conf.error_bound_mode == eb::REL {
             conf.abs_error_bound = conf.rel_error_bound * (max - min) as f64;
+        } else {
+            let mut bound = requested.clone();
+            // The norm is that of all data, the ranges are those of the batch.
+            if bound.error_bound_mode != eb::L2NORM {
+                bound.num = conf.num;
+            }
+            cal_abs_error_bound(&mut bound, data, None)?;
+            conf.abs_error_bound = bound.abs_error_bound;
         }
         if method_batch > 0 && (ts / batch_size) % method_batch == 0 {
             current = select(conf.clone(), ts, input, levels, &ts0, batch_size, report)? as i32;

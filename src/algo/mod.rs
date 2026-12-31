@@ -2,6 +2,7 @@
 
 pub mod sample;
 
+use crate::api::check_len;
 use crate::compressor::GenericCompressor;
 use crate::config::{Config, algo, interp};
 use crate::decomposition::{
@@ -16,6 +17,17 @@ use crate::quantizer::LinearQuantizer;
 use crate::stats::{cal_abs_error_bound, factorial};
 use crate::types::SzFloat;
 
+/// For the functions called on their own; the API has checked more.
+fn check<const N: usize>(conf: &Config, len: usize) -> Result<()> {
+    if conf.dims.len() != N {
+        return Err(Error::InvalidArgument(format!(
+            "{} dimensions in the configuration, not {N}",
+            conf.dims.len()
+        )));
+    }
+    check_len(conf, len)
+}
+
 type Q<T> = LinearQuantizer<T>;
 
 fn quantizer<T: SzFloat>(conf: &Config) -> Q<T> {
@@ -25,6 +37,7 @@ fn quantizer<T: SzFloat>(conf: &Config) -> Q<T> {
 // ---------------------------------------------------------------- no prediction
 
 pub fn compress_nopred<T: SzFloat>(conf: &mut Config, data: &mut [T], out: &mut Vec<u8>, cap: usize) -> Result<usize> {
+    check_len(conf, data.len())?;
     cal_abs_error_bound(conf, data, None)?;
     let mut c = GenericCompressor::new(
         NoPredictionDecomposition::new(quantizer::<T>(conf)),
@@ -130,6 +143,7 @@ pub fn compress_lorenzo_reg<T: SzFloat, const N: usize>(
     out: &mut Vec<u8>,
     cap: usize,
 ) -> Result<usize> {
+    check::<N>(conf, data.len())?;
     cal_abs_error_bound(conf, data, None)?;
     let d = lorenzo_regression::<T, N, HuffmanEncoder>(conf, quantizer(conf))?;
     GenericCompressor::new(d, HuffmanEncoder::new(), Zstd::default()).compress(conf, data, out, cap)
@@ -160,6 +174,7 @@ fn biomd_compressor<T: SzFloat>(
 /// `ALGO_BIOMD` for `(atoms, 3)` or `(frames, atoms, 3)` coordinates; data it cannot code (NaN or
 /// Inf before trailing fill frames, coordinates beyond its lattice) is stored losslessly.
 pub fn compress_biomd<T: SzFloat>(conf: &mut Config, data: &[T], out: &mut Vec<u8>, cap: usize) -> Result<usize> {
+    check_len(conf, data.len())?;
     cal_abs_error_bound(conf, data, None)?;
     let n = conf.dims.len();
     if n > 3 || conf.dims[n - 1] != 3 {
@@ -206,6 +221,7 @@ pub fn compress_interp<T: SzFloat, const N: usize>(
     out: &mut Vec<u8>,
     cap: usize,
 ) -> Result<usize> {
+    check::<N>(conf, data.len())?;
     cal_abs_error_bound(conf, data, None)?;
     if conf.interp_anchor_stride < 0 {
         conf.interp_anchor_stride = ANCHOR_STRIDES[N - 1];
@@ -275,6 +291,7 @@ pub fn compress_interp_lorenzo<T: SzFloat, const N: usize>(
     out: &mut Vec<u8>,
     cap: usize,
 ) -> Result<usize> {
+    check::<N>(conf, data.len())?;
     cal_abs_error_bound(conf, data, None)?;
     if conf.interp_anchor_stride < 0 {
         conf.interp_anchor_stride = ANCHOR_STRIDES[N - 1];

@@ -270,3 +270,24 @@ fn input_is_not_read_beyond_the_dimensions() {
         .unwrap();
     assert!(out.status.success(), "{out:?}");
 }
+
+#[cfg(unix)]
+#[test]
+fn endless_files_are_not_read_whole() {
+    let dir = work_dir("cli_endless");
+    let out = dir.join("out");
+    let out = out.to_str().unwrap();
+    let limits = ["-c", "/dev/zero", "-M", "ABS", "0.001", "-z", out];
+    let cases = [
+        (vec!["-f", "-s", "/dev/zero", "-o", out], "magic number"),
+        (
+            [&["-f", "-i", INPUT, "-3", "128", "8", "8"][..], &limits].concat(),
+            "too large",
+        ),
+    ];
+    for (args, message) in cases {
+        let r = sz3(&args);
+        assert!(!r.status.success());
+        assert!(String::from_utf8_lossy(&r.stderr).contains(message), "{args:?}");
+    }
+}

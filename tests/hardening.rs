@@ -209,6 +209,82 @@ fn mdz(frames: usize, atoms: usize, data: &[f32], batch: usize, method: i32) -> 
 }
 
 #[test]
+fn mdz_keeps_all_kinds_of_bounds() {
+    let data = wave(100 * 300);
+    // (mode, the largest error, the largest root of the summed squares)
+    let cases = [
+        (eb::ABS_AND_REL, 2e-5, f64::MAX),
+        (eb::ABS_OR_REL, 0.1, f64::MAX),
+        (eb::PSNR, f64::MAX, 2e-5 * 30000f64.sqrt()),
+        (eb::L2NORM, f64::MAX, 1e-3),
+    ];
+    for (mode, max, norm) in cases {
+        for method in [-1, 2, 3, 4] {
+            let mut c = abs_conf(&[100, 300], A::INTERP_LORENZO);
+            c.error_bound_mode = mode;
+            c.abs_error_bound = 0.1;
+            c.rel_error_bound = 1e-5;
+            c.psnr_error_bound = 100.0;
+            c.l2norm_error_bound = 1e-3;
+            let mut out = vec![0f32; data.len()];
+            mdz_compress_2d(c, &data, &mut out, 10, method, &mut MdzReport::default()).unwrap();
+            let errors = data.iter().zip(&out).map(|(&a, &b)| (a as f64 - b as f64).abs());
+            assert!(errors.clone().fold(0.0, f64::max) <= max * 1.001, "{mode} {method}");
+            assert!(
+                errors.map(|e| e * e).sum::<f64>().sqrt() <= norm * 1.01,
+                "{mode} {method}"
+            );
+        }
+    }
+}
+
+#[test]
+fn modules_refuse_shapes_that_do_not_match() {
+    use sz3::compressor::GenericCompressor;
+    use sz3::decomposition::InterpolationDecomposition;
+    use sz3::quantizer::LinearQuantizer;
+    let good = abs_conf(&[20, 20, 20], A::INTERP);
+    let data = wave(8000);
+    let new = || {
+        let d = InterpolationDecomposition::<f32, 3, _>::new(LinearQuantizer::new(1e-3, 32768));
+        GenericCompressor::new(d, HuffmanEncoder::new(), Zstd::default())
+    };
+    let mut z = Vec::new();
+    new().compress(&good, &mut data.clone(), &mut z, 1 << 20).unwrap();
+    for dims in [vec![10, 20, 20], vec![20, 20, 40], vec![], vec![0, 20, 20]] {
+        let mut c = good.clone();
+        c.dims = dims;
+        let mut out = Vec::new();
+        assert!(new().compress(&c, &mut data.clone(), &mut out, 1 << 20).is_err());
+        assert!(new().decompress(&c, &z, &mut data.clone()).is_err());
+        assert!(sz3::algo::compress_interp::<f32, 3>(&mut c.clone(), &mut data.clone(), &mut out, 1 << 20).is_err());
+        assert!(sz3::algo::compress_biomd(&mut c.clone(), &data, &mut out, 1 << 20).is_err());
+    }
+    // too few values, or another number of dimensions
+    let (cap, mut out) = (1 << 20, Vec::new());
+    for mode in [eb::ABS, eb::REL] {
+        let mut c = good.clone();
+        c.error_bound_mode = mode;
+        c.rel_error_bound = 1e-3;
+        let short = &mut data[..7000].to_vec();
+        assert!(sz3::algo::compress_interp::<f32, 3>(&mut c.clone(), short, &mut out, cap).is_err());
+        assert!(sz3::algo::compress_interp_lorenzo::<f32, 3>(&mut c.clone(), short, &mut out, cap).is_err());
+        assert!(sz3::algo::compress_lorenzo_reg::<f32, 3>(&mut c.clone(), short, &mut out, cap).is_err());
+        assert!(sz3::algo::compress_nopred(&mut c.clone(), short, &mut out, cap).is_err());
+        let all = &mut data.clone();
+        assert!(sz3::algo::compress_interp_lorenzo::<f32, 2>(&mut c, all, &mut out, cap).is_err());
+    }
+}
+
+#[test]
+fn compressing_updates_the_data_version() {
+    let mut c = abs_conf(&[500], A::LORENZO_REG);
+    c.sz3_data_ver = sz3::config::version_int("3.3.2");
+    compress_with(&mut c, &wave(500)).unwrap();
+    assert_eq!(c.sz3_data_ver, Config::default().sz3_data_ver);
+}
+
+#[test]
 fn mdz_takes_short_trajectories_and_nan() {
     let atoms = 300;
     for (frames, batch) in [(5, 12), (11, 0), (15, 0), (18, 0), (19, 0), (23, 11)] {

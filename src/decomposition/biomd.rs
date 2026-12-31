@@ -678,7 +678,7 @@ fn circle_axis(h1: &[i64; 3]) -> usize {
     }
 }
 
-/// 1 when (-h1[j], h1[i]) . (v[i], v[j]) < 0, for the other two axes i, j.
+/// 1 when `(-h1[j], h1[i]) . (v[i], v[j]) < 0`, for the other two axes i, j.
 #[inline(always)]
 fn circle_side(h1: &[i64; 3], axis: usize, v: &[i64; 3]) -> bool {
     let (i, j) = ((axis + 1) % 3, (axis + 2) % 3);

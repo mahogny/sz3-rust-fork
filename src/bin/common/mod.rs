@@ -33,6 +33,18 @@ pub fn exit_code(tool: &str, result: Result<(), String>) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// Reads a compressed file. Of one that is no SZ3 stream only the start, which decompressing refuses.
+#[allow(dead_code)] // each tool compiles this module
+pub fn read_stream(path: &Path) -> std::io::Result<Vec<u8>> {
+    let mut file = File::open(path)?;
+    let mut bytes = Vec::new();
+    Read::by_ref(&mut file).take(16).read_to_end(&mut bytes)?;
+    if bytes.starts_with(&sz3::config::SZ3_MAGIC_NUMBER.to_le_bytes()) {
+        file.read_to_end(&mut bytes)?;
+    }
+    Ok(bytes)
+}
+
 /// Reads the first `num` values of a file. If `all`, it must hold no more; as in C++, bytes after the
 /// last whole value are ignored. Reads no more than it needs, as the file may be large or endless.
 pub fn read_values<T: SzData>(path: &Path, num: usize, all: bool) -> Result<Vec<T>, String> {

@@ -41,6 +41,12 @@ impl<E: Encoder + Default> Encoder for SegmentedEncoder<E> {
         self.malformed = false;
         let mut k = 0;
         while k < bins.len() {
+            if self.segments.len() >= self.max_segments as usize {
+                return Err(Error::InvalidArgument(format!(
+                    "more than the {} segments that can be read back",
+                    self.max_segments
+                )));
+            }
             let n = bins[k];
             if n < 0 || n as usize >= bins.len() - k {
                 // reported by encode
@@ -172,5 +178,7 @@ mod tests {
         dec.load(&mut r, 1000).unwrap();
         assert_eq!(dec.decode(&mut r, bins.len()).unwrap(), bins);
         assert_eq!(r.remaining(), 0);
+        assert!(enc.preprocess_encode(&[0; 12], 0).is_ok());
+        assert!(enc.preprocess_encode(&[0; 13], 0).is_err());
     }
 }

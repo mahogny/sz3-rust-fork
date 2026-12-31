@@ -82,7 +82,14 @@ pub(crate) fn check_shape(conf: &Config) -> Result<()> {
 }
 
 /// For the parts of the library that are used on their own, which leave extra values alone.
+/// They take dimensions of 1, but have the same need of fields that agree.
 pub(crate) fn check_len(conf: &Config, len: usize) -> Result<()> {
+    let num = conf.dims.iter().try_fold(1usize, |n, &d| n.checked_mul(d));
+    if conf.dims.is_empty() || conf.dims.contains(&0) || conf.n as usize != conf.dims.len() || num != Some(conf.num) {
+        return Err(Error::InvalidArgument(
+            "the dimensions do not match their count or the element count; set them with set_dims".into(),
+        ));
+    }
     if len < conf.num {
         return Err(Error::InvalidArgument("the data is shorter than the dimensions".into()));
     }
@@ -172,6 +179,8 @@ pub fn compress_with_capacity<T: SzData>(conf: &mut Config, data: &[T], capacity
         )));
     }
     let data = &data[..conf.num];
+    // as stored, also if the configuration comes from an older stream
+    conf.sz3_data_ver = version_int(SZ3_DATA_VER);
     let bound = compress_size_bound::<T>(conf);
     if capacity < bound {
         return Err(Error::BufferTooSmall);
@@ -373,6 +382,7 @@ pub fn compress_omp<F: SzFloat>(
 /// positive and finite, the output does not fit, or lossless compresses better.
 pub fn dispatch_compress<F: SzFloat>(conf: &mut Config, data: &[F], out: &mut Vec<u8>, cap: usize) -> Result<usize> {
     check_data(conf, data.len())?;
+    conf.sz3_data_ver = version_int(SZ3_DATA_VER);
     if conf.cmpr_algo == A::BIOMDXTC {
         return Err(Error::InvalidArgument(
             "ALGO_BIOMDXTC was removed in 3.4.0; use ALGO_BIOMD".into(),

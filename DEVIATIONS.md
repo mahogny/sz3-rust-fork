@@ -66,8 +66,8 @@ whose raw data starts with it, such as SZ3 streams stored as opaque values, and 
 - Upstream: links the C library, by default the 1.5.6 it bundles
 - Here: zstd-pure-rs, which writes the bytes of 1.5.7
 
-With 1.5.6, SZ3's streams differ, and are about 1% larger in one case. Both read each other's. Some damaged frames that the C library
-decodes to something are refused.
+With 1.5.6, SZ3's streams differ, and are about 1% larger in one case. Both read each other's. Some damaged frames that
+the C library decodes to something are refused.
 
 ### SZ3-D007: The number of threads is not that of an OpenMP runtime
 - Reason: portability

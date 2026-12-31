@@ -336,7 +336,7 @@ fn run_decompress<T: SzData + std::fmt::Display>(
     let cmp_path = Path::new(a.cmp_path.as_deref().unwrap_or_default());
     let cmp = match cmp {
         Some(cmp) => cmp,
-        None => std::fs::read(cmp_path).map_err(|e| format!("cannot read {}: {e}", cmp_path.display()))?,
+        None => common::read_stream(cmp_path).map_err(|e| format!("cannot read {}: {e}", cmp_path.display()))?,
     };
     let t = Instant::now();
     let dec = decompress_with::<T>(conf, &cmp).map_err(|e| e.to_string())?;
