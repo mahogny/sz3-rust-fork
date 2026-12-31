@@ -26,8 +26,24 @@ mod backend {
         }
     }
 
+    /// zstd-pure-rs 0.4.0 writes wrong data for what follows the first 4 GiB of its input. Larger
+    /// inputs become several frames, which zstd's decompressors read like one.
+    const MAX_FRAME: u64 = 1 << 32;
+
     pub fn compress(dst: &mut [u8], src: &[u8], level: i32) -> Result<usize> {
-        check(ZSTD_compress(dst, src, level))
+        if src.len() as u64 <= MAX_FRAME {
+            return check(ZSTD_compress(dst, src, level));
+        }
+        compress_frames(dst, src, level, 1 << 31)
+    }
+
+    /// Compresses each `size` bytes to a frame of their own.
+    pub fn compress_frames(dst: &mut [u8], src: &[u8], level: i32, size: usize) -> Result<usize> {
+        let mut n = 0;
+        for piece in src.chunks(size) {
+            n += check(ZSTD_compress(&mut dst[n..], piece, level))?;
+        }
+        Ok(n)
     }
 
     pub fn decompress(dst: &mut [u8], src: &[u8]) -> Result<usize> {
@@ -149,6 +165,19 @@ impl Lossless for Bypass {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// As inputs above 4 GiB are compressed.
+    #[cfg(not(feature = "c-zstd"))]
+    #[test]
+    fn several_frames_are_read_as_one() {
+        let data: Vec<u8> = (0..300_000u32).map(|i| (i.wrapping_mul(i) >> 7) as u8).collect();
+        let mut frames = vec![0; backend::bound(data.len())];
+        let n = backend::compress_frames(&mut frames, &data, 3, 70_000).unwrap();
+        let mut stream = (data.len() as u64).to_le_bytes().to_vec();
+        stream.extend_from_slice(&frames[..n]);
+        assert_eq!(Zstd::default().decompress(&stream, data.len()).unwrap(), data);
+        assert!(backend::compress_frames(&mut frames[..n - 1], &data, 3, 70_000).is_err());
+    }
 
     #[test]
     fn zstd_round_trip() {

@@ -669,15 +669,20 @@ fn regression_decompresses_what_it_just_compressed() {
     use sz3::quantizer::LinearQuantizer;
     let mut c = abs_conf(&[12, 12], A::LORENZO_REG);
     c.block_size = 6;
-    let data: Vec<f32> = (0..144)
-        .map(|i| 100. + (i % 12) as f32 * 0.5 + (i / 12) as f32 * 0.25)
-        .collect();
     let regression = RegressionPredictor::<f32, 2>::new(6, 1e-3);
     let mut d = BlockwiseDecomposition::<f32, 2, _, _>::new(&c, regression, LinearQuantizer::new(1e-3, 32768));
-    let bins = d.compress(&c, &mut data.clone()).unwrap();
-    let mut back = vec![0f32; 144];
-    d.decompress(&c, &bins, &mut back).unwrap();
-    assert!(data.iter().zip(&back).all(|(a, b)| (a - b).abs() <= 1.001e-3));
+    // one after the other with the same object
+    for k in 1..4 {
+        let value = |i: usize| (100 * k) as f32 + (i % 12) as f32 * 0.5 * k as f32 + (i / 12) as f32 * 0.25;
+        let data: Vec<f32> = (0..144).map(value).collect();
+        let bins = d.compress(&c, &mut data.clone()).unwrap();
+        let mut back = vec![0f32; 144];
+        d.decompress(&c, &bins, &mut back).unwrap();
+        assert!(
+            data.iter().zip(&back).all(|(a, b)| (a - b).abs() <= 1.001e-3),
+            "array {k}"
+        );
+    }
 }
 
 #[test]

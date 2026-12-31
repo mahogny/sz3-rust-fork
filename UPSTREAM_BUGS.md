@@ -761,8 +761,8 @@ dimensions. If there are fewer for the rest, `InterpolationDecomposition` refuse
 Reproduction: 10 x 200 x 300 `float`, `sin(.01 i)`, ABS 1e-3, ALGO_INTERP, `interpDirection` 5, OpenMP. With 4 threads
 it works, with 8 it throws "direction sequence id is out of range".
 
-Suggested fix: give such chunks the index of the remaining dimensions in the same order. Each stores its own `Config`,
-so all versions can read them.
+Suggested fix: give such chunks the index of the remaining dimensions in the same order. Each stores its own index, so
+all versions can read them.
 
 ### SZ3-B042: RegressionPredictor cannot decompress what it just compressed
 - Type: logic
@@ -782,4 +782,6 @@ it.
 Reproduction: `BlockwiseDecomposition` with it alone, 12 x 12 `float` `100 + .5 x + .25 y`, blocks of 6, bound 1e-3;
 `compress`, then `decompress` with the same object. The largest error is 3.75, with no message.
 
-Suggested fix: set them to 0 before the first block.
+The same happens when one object compresses and decompresses several arrays in turn, with errors up to 9.5.
+
+Suggested fix: keep those of the last block decompressed apart from those of compression, starting with 0.

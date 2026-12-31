@@ -133,3 +133,13 @@ changes the first bytes of the chunk: reading starts with the second, and looks 
 - Upstream: accepted, with a warning about shuffle in the documentation. `float` values are lost without an error
 - Here: shuffle, bitshuffle, gzip and scaleoffset give an error when creating the dataset, except with ALGO_LOSSLESS;
   the first two are accepted for types of one byte
+
+### SZ3-D015: More than 4 GiB of data for zstd become several frames
+- Reason: safety
+- Output: content
+- Upstream: one frame
+- Here: a frame for each 2 GiB
+
+zstd-pure-rs 0.4.0 writes wrong data for what follows the first 4 GiB of its input, without an error. The limit applies
+to what SZ3 passes to zstd, which is about the size of the data at most, or of a chunk with OpenMP. SZ3 reads such
+streams. Streams of this size written before 2026-12-31 may be damaged beyond repair: compress the data again.

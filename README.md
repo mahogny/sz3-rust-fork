@@ -7,6 +7,8 @@ This is a fork of [jpcoding/sz3-rust](https://github.com/jpcoding/sz3-rust) by P
 port. The fork, by Johan Henriksson, follows SZ3 up to commit 36430a9 (after 3.4.0), replaces the C zstd
 library with [zstd-pure-rs](https://crates.io/crates/zstd-pure-rs), and hardens the code.
 
+* 2026-12-31: Arrays above 4 GiB could be damaged without an error, because of a bug in zstd-pure-rs 0.4.0. This is
+  avoided now, but such data has to be compressed again (SZ3-D015).
 * 2026-12-31: Hardening is in progress. Ten of several audit rounds are done and their findings are fixed:
   panics, long run times and memory use on damaged streams, `ALGO_LORENZO_REG` streams that could not be read
   back, integers beyond very large error bounds, and problems in the tools and bindings. OpenMP streams
@@ -21,7 +23,7 @@ Known bugs of SZ3 are listed in [UPSTREAM_BUGS.md](UPSTREAM_BUGS.md), difference
   [zstd-pure-rs](https://crates.io/crates/zstd-pure-rs).
 * **Byte-compatible with SZ3 3.4.0.** Streams written by this port decode with C++ SZ3 and vice
   versa, and for the same input and settings the compressed bytes are identical (given the same
-  zstd version). See [Verification](#verification).
+  zstd version, and up to 4 GiB). See [Verification](#verification).
 * **Fast.** Single-threaded, faster than C++ SZ3 overall on AMD Zen 4 and Intel Alder Lake
   (1.06–1.11× compression, 1.34–1.35× decompression, and half the peak memory when decompressing
   interpolation streams); see [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
