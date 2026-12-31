@@ -56,7 +56,7 @@ fn usage() -> ! {
          \t-4 <nx> <ny> <nz> <np>: dimensions for 4D data such as data[np][nz][ny][nx] \n\
          * examples: \n\
          \tsz3 -f -i test.dat    -z test.dat.sz     -3 8 8 128 -M ABS 1e-3 \n\
-         \tsz3 -f -z test.dat.sz -o test.dat.sz.out -3 8 8 128 -M REL 1e-3 -a \n\
+         \tsz3 -f -s test.dat.sz -o test.dat.sz.out -i test.dat -a \n\
          \tsz3 -f -i test.dat    -o test.dat.sz.out -3 8 8 128 -M ABS_AND_REL -A 1 -R 1e-3 -a \n\
          \tsz3 -f -i test.dat    -o test.dat.sz.out -3 8 8 128 -c sz.config \n\
          \tsz3 -f -i test.dat    -o test.dat.sz.out -3 8 8 128 -c sz.config -M ABS 1e-3 -a\n"

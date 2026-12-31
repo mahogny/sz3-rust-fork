@@ -25,7 +25,9 @@ pub type hsize_t = u64;
 type H5Z_filter_t = c_int;
 
 const H5Z_CLASS_T_VERS: c_int = 1;
+const H5Z_FILTER_DEFLATE: H5Z_filter_t = 1;
 const H5Z_FILTER_SHUFFLE: H5Z_filter_t = 2;
+const H5Z_FILTER_SCALEOFFSET: H5Z_filter_t = 6;
 /// Registered with the HDF Group.
 const H5Z_FILTER_BITSHUFFLE: H5Z_filter_t = 32008;
 const H5Z_FLAG_OPTIONAL: c_uint = 1;
@@ -259,13 +261,16 @@ fn check_filters(filters: &[ListedFilter], conf: &Config, type_size: usize) -> F
         .iter()
         .position(|f| f.id == H5Z_FILTER_SZ3)
         .unwrap_or(filters.len());
-    let shuffled = filters[..first]
-        .iter()
-        .any(|f| [H5Z_FILTER_SHUFFLE, H5Z_FILTER_BITSHUFFLE].contains(&f.id));
-    if shuffled && type_size > 1 && conf.cmpr_algo != algo::LOSSLESS {
+    let rearranged = filters[..first].iter().any(|f| match f.id {
+        H5Z_FILTER_SHUFFLE | H5Z_FILTER_BITSHUFFLE => type_size > 1,
+        // Mostly these change the size, and the chunk is refused. Not always.
+        H5Z_FILTER_DEFLATE | H5Z_FILTER_SCALEOFFSET => true,
+        _ => false,
+    });
+    if rearranged && conf.cmpr_algo != algo::LOSSLESS {
         return fail(
             Kind::PlineValue,
-            "a shuffle filter before SZ3 would destroy the values; create the dataset without it",
+            "a shuffle, gzip or scaleoffset filter before SZ3 would destroy the values; create the dataset without it",
         );
     }
     let settings = |c: &Config| {
@@ -508,10 +513,12 @@ unsafe extern "C" fn set_local(dcpl: hid_t, type_id: hid_t, space: hid_t) -> her
 }
 
 /// A malloc'ed copy of `v`, which HDF5 frees.
-fn malloc_copy(v: &[u8]) -> FResult<*mut c_void> {
-    // SAFETY: a fresh allocation of v.len() bytes, filled before it is returned.
+/// A copy of `v` in a buffer of `room` bytes, at least as many as `v` has.
+fn malloc_copy(v: &[u8], room: usize) -> FResult<*mut c_void> {
+    assert!(room >= v.len());
+    // SAFETY: a fresh allocation of at least v.len() bytes, which are filled.
     unsafe {
-        let p = libc::malloc(v.len().max(1));
+        let p = libc::malloc(room.max(1));
         if p.is_null() {
             return fail(Kind::PlineCallback, "SZ3 HDF5 filter: out of memory");
         }
@@ -715,12 +722,14 @@ unsafe extern "C" fn filter(
         match filter_impl(flags, cd, input)? {
             None => Ok(nbytes),
             Some(out) => {
-                let p = malloc_copy(&out)?;
+                // H5Ocopy puts the next chunk, uncompressed, into this buffer without looking at its size.
+                let room = out.len().max(nbytes);
+                let p = malloc_copy(&out, room)?;
                 // SAFETY: *buf was malloc'ed by HDF5, which takes the new buffer and its size.
                 unsafe {
                     libc::free(*buf);
                     *buf = p;
-                    *buf_size = out.len();
+                    *buf_size = room;
                 }
                 Ok(out.len())
             }

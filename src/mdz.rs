@@ -332,7 +332,7 @@ fn compress_lr<T: SzFloat>(conf: &Config, data: &mut [T], dec: bool) -> Result<(
     run_generic(conf, data, dec, &mut c, |c, cmp, out| c.decompress(conf, cmp, out))
 }
 
-/// Result of [`mdz_compress`].
+/// Result of [`mdz_compress_2d`] and [`mdz_compress_3d`].
 #[derive(Debug, Default)]
 pub struct MdzReport {
     pub compressed_size: usize,

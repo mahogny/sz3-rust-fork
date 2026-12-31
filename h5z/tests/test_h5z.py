@@ -104,12 +104,18 @@ def main():
         opts = tuple(SZ3(absolute=1e-4).cd_values)
         check("other-settings-refused", refused(dcpl=a.id.get_create_plist(), compression_opts=opts))
         check("shuffle-before-sz3-refused", refused(shuffle=True, compression_opts=opts))
+        check("scaleoffset-before-sz3-refused", refused(scaleoffset=3, compression_opts=opts))
         f.create_dataset("e", data=v, chunks=(20, 50), compression=32024, shuffle=True,
                          compression_opts=tuple(SZ3("ALGO_LOSSLESS", absolute=1e-4).cd_values))
         f.create_dataset("g", data=v, chunks=(20, 50), compression=32024, fletcher32=True, compression_opts=opts)
         check("lossless-with-shuffle", np.array_equal(f["e"][...], v))
         f.create_dataset("c", data=v, dcpl=a.id.get_create_plist())
         check("creation-list-reused", np.abs(f["c"][...] - v).max() <= 1e-3)
+
+    # copying cached chunks, which once wrote outside of the filter's buffer; in a process that may crash
+    r = subprocess.run([sys.executable, os.path.join(HERE, "copy_cached.py"), os.path.join(tmp, "copy.h5")],
+                       capture_output=True, text=True)
+    check("copy-of-cached-chunks", r.returncode == 0, f"exit code {r.returncode} {r.stderr[-300:]}")
 
     if CPP_SZ3:
         # a chunk this filter wrote, decoded by C++ SZ3

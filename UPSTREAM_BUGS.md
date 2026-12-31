@@ -196,9 +196,8 @@ decode to other values than with `-fwrapv`. The result has no meaning either way
 
 `#pragma float_control(precise, on)` lets clang fuse multiplications and additions, even with `-ffp-contract=off`. On
 ARM, regression coefficients then differ in the last bits from those on x86-64 without FMA. All streams of 3.4.0
-decompress within the bound everywhere (except for
-SZ3-B037; for those of 3.3.2 see SZ3-B034), but the same input does not give the same
-bytes. Seen in 6 of 692 test cases.
+decompress within the bound everywhere (except for SZ3-B037; for those of 3.3.2 see SZ3-B034), but the same input does
+not give the same bytes. Seen in 6 of 692 test cases.
 
 ### SZ3-B012: mdz sorts data that may hold NaN
 - Type: portability
@@ -675,6 +674,7 @@ by a build with `-ffp-contract=off`: 20112 of the 25000 missing values are wrong
 
 Suggested fix: use `nofma` there too, and when decompressing repeat the prediction with `std::fma` where it is not
 finite. Other builds code such a value as unpredictable, so this suits the data of all.
+
 ### SZ3-B038: sz3 -a reports a perfect result if the output replaces the input
 - Type: logic
 - Effect: false-success
@@ -691,3 +691,50 @@ the output is compared with itself. `sz3 -f -1 2000000 -i a -o a -M ABS 0.5 -a` 
 `PSNR = inf`; the error is 0.5.
 
 Suggested fix: read the original first.
+
+### SZ3-B039: Copying an HDF5 dataset that was just read writes outside of a buffer
+- Type: memory (CWE-787)
+- Effect: memory-write
+- Trigger: rare-valid-input
+- Severity: high
+- Security: possible
+- Evidence: reproduced
+- Location: tools/H5Z-SZ3/src/H5Z_SZ3.cpp, process_data
+- Upstream: found in 36430a96a491; latest checked: 36430a96a491 (2026-12-31); reported: no
+- Port: fixed
+
+After compressing, the filter gives HDF5 the compressed size as that of its buffer. `H5Ocopy` compresses the chunks that
+are in the cache again, and uses that buffer for the next one. HDF5 1.14.6 seems to fit it to the next compressed size,
+and then copies a whole uncompressed chunk into it. The filter's buffer is large enough before that, so not all copies
+crash. Copying a valid file of someone else suffices.
+
+Reproduction, in h5py: a dataset of 300 x 300 `float`, noise added up along the rows, `chunks=True`, ABS 1e-2. Open
+the file again, `d = f['a']; d[...]; f.copy('a', 'cp')`. Crashes 9 of 10 times, in or after `H5D__chunk_copy_cb`, and
+never if `*buf_size` is `cmpCap`. Copying by name after opening the file is safe.
+
+The same happens without SZ3 with gzip and fletcher32, of 300 x 300 zeros. That is a bug of HDF5, also if fletcher32
+follows SZ3, and the filter cannot prevent it.
+
+Suggested fix: set `*buf_size` to `cmpCap`, and return the compressed size.
+
+### SZ3-B040: Relative bounds are exceeded in HDF5 chunks at the edge of a dataset
+- Type: logic
+- Effect: wrong-result
+- Trigger: rare-valid-input
+- Severity: medium
+- Security: no
+- Evidence: reproduced
+- Location: tools/H5Z-SZ3/src/H5Z_SZ3.cpp, H5Z_filter_sz3_impl
+- Upstream: found in 36430a96a491; latest checked: 36430a96a491 (2026-12-31); reported: no
+- Port: reproduced
+
+HDF5 fills chunks that reach beyond the dataset, or that are not wholly written, with the fill value. The filter takes
+the range of the values from the whole chunk, so a REL or PSNR bound becomes that of the fill value.
+
+Reproduction: 150 x 130 `float` of 1000 +- 1 in chunks of 64 x 64, REL 1e-3, so errors up to 0.002 are allowed. They
+reach 0.999 in the chunks at the edges with the default fill value of 0, and 1000 with 9.97e36, that of netCDF.
+
+The port does the same: HDF5 does not tell a filter which values are real. An ABS bound, chunks that divide the dataset,
+or a fill value of NaN avoid it.
+
+Suggested fix: document it.

@@ -127,7 +127,8 @@ impl<T: SzFloat, const N: usize, P: Predictor<T, N>, Q: Quantizer<T>> Decomposit
             let use_main = self.predictor.predecompress(&block)?;
             if dense && !use_main && !block.neighbours_precede() {
                 return Err(Error::Unsupported(
-                    "SZ3 3.3.2 predicted this data from memory outside of it or values decompressed later, so it cannot be restored reliably"
+                    "SZ3 3.3.2 predicted this data from memory outside of it or values decompressed later, \
+                     so it cannot be restored reliably"
                         .into(),
                 ));
             }

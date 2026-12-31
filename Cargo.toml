@@ -4,6 +4,9 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
 license-file = "LICENSE"
+description = "SZ3 error-bounded lossy compression of scientific data, in Rust"
+repository = "https://github.com/mahogny/sz3-rust-fork"
+exclude = ["/CLAUDE.md", "/PLAN.md", "/rustfmt.toml", "/.github"]
 
 [dependencies]
 bytemuck = { version = "1.25", features = ["derive", "extern_crate_alloc"] }

@@ -6,7 +6,7 @@
 - Not covered: none known
 
 Streams are byte-identical for the same input, settings and zstd version (1.5.7), except as listed here and for
-SZ3-B001, SZ3-B011 and SZ3-B013.
+SZ3-B001, SZ3-B011, SZ3-B013 and SZ3-B037.
 
 ### SZ3-D001: mdz samples large frames with a fixed seed
 - Reason: determinism
@@ -126,8 +126,9 @@ If the second is optional and has no settings, HDF5 leaves it out of each chunk.
 of an SZ3 dataset with `compression=32024`. Those of the original cannot be read, unless a filter between the two
 changes the first bytes of the chunk: reading starts with the second, and looks like SZ3-B032.
 
-### SZ3-D014: The HDF5 filter refuses a shuffle filter before it
+### SZ3-D014: The HDF5 filter refuses filters before it that rearrange bytes
 - Reason: safety
 - Output: none
-- Upstream: accepted, with a warning in the documentation. `float` values are lost without an error
-- Here: an error when creating the dataset, except with ALGO_LOSSLESS or types of one byte
+- Upstream: accepted, with a warning about shuffle in the documentation. `float` values are lost without an error
+- Here: shuffle, bitshuffle, gzip and scaleoffset give an error when creating the dataset, except with ALGO_LOSSLESS;
+  the first two are accepted for types of one byte

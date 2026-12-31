@@ -665,8 +665,8 @@ fn decompress_omp<F: SzFloat>(conf: &Config, cmp: &[u8], out: &mut [F]) -> Resul
     Ok(())
 }
 
-/// Runs the jobs in order on up to `threads` threads, this one included, and no more than there are cores. After an error no more are
-/// started; the error of the first job that failed is returned.
+/// Runs the jobs in order on up to `threads` threads, this one included, and no more than there are cores.
+/// After an error no more are started; the error of the first job that failed is returned.
 fn run_parallel<J: Send>(
     jobs: Vec<J>,
     threads: usize,
