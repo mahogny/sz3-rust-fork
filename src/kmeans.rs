@@ -92,6 +92,9 @@ impl CostCalculator {
 /// Returns the centroids, or `None` when no such count exists (SZ3's `cluster`).
 pub fn cluster(values: &[f32], k: usize) -> Option<Vec<f32>> {
     let n = values.len();
+    if n == 0 || k == 0 {
+        return None;
+    }
     let mut sorted = values.to_vec();
     // A total order, as NaN may be among them.
     sorted.sort_by(f32::total_cmp);
@@ -152,6 +155,9 @@ pub fn cluster(values: &[f32], k: usize) -> Option<Vec<f32>> {
 /// Evenly spaced levels of the data: (start, offset, count), count 0 when there are none
 /// (SZ3's `get_cluster`). With `sample_num < data.len()`, a fixed-seed sample is clustered (SZ3
 /// seeds from `random_device`, so its sample differs run to run).
+///
+/// # Panics
+/// If `data` is empty.
 pub fn get_cluster(data: &[f32], sample_num: usize) -> (f32, f32, i32) {
     let max = data.iter().copied().fold(data[0], |a, b| if a < b { b } else { a });
     let sample: Vec<f32> = if data.len() == sample_num {

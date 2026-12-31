@@ -6,6 +6,7 @@
 
 use std::marker::PhantomData;
 
+use crate::api::check_len;
 use crate::bytes::{ByteWriter, Reader};
 use crate::config::Config;
 use crate::decomposition::Decomposition;
@@ -37,6 +38,7 @@ impl<T: SzFloat, D: Decomposition<T>, E: Encoder, L: Lossless> GenericCompressor
     /// The bytes handed to the lossless stage. A compressor compresses once, before it decompresses
     /// anything; later is an error.
     pub fn encode(&mut self, conf: &Config, data: &mut [T]) -> Result<Vec<u8>> {
+        check_len(conf, data.len())?;
         self.check_unused()?;
         let bins = self.decomposition.compress(conf, data)?;
         self.encode_bins(bins)
@@ -78,6 +80,7 @@ impl<T: SzFloat, D: Decomposition<T>, E: Encoder, L: Lossless> GenericCompressor
     }
 
     pub fn decompress(&mut self, conf: &Config, cmp: &[u8], out: &mut [T]) -> Result<()> {
+        check_len(conf, out.len())?;
         self.used = true;
         // A valid stream holds at most every value plus bins and tables; refuse to allocate more.
         let max_len = conf.num.saturating_mul(16 + T::SIZE * 2).saturating_add(1 << 20);

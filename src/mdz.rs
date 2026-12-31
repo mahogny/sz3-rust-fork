@@ -5,6 +5,7 @@
 use std::time::Instant;
 
 use crate::algo::{BoxedPredictor, lorenzo_regression};
+use crate::api::check_len;
 use crate::api::check_shape;
 use crate::bytes::Reader;
 use crate::compressor::GenericCompressor;
@@ -75,6 +76,7 @@ impl<T: SzFloat> ExaaltCompressor<T> {
     }
 
     pub fn compress(&mut self, conf: &Config, data: &mut [T], out: &mut Vec<u8>, cap: usize) -> Result<usize> {
+        check_len(conf, data.len())?;
         if std::mem::replace(&mut self.used, true) {
             return Err(Error::InvalidArgument(
                 "a compressor compresses once, and not after decompressing; make a new one".into(),
@@ -142,6 +144,7 @@ impl<T: SzFloat> ExaaltCompressor<T> {
     }
 
     pub fn decompress(&mut self, conf: &Config, cmp: &[u8], out: &mut [T]) -> Result<()> {
+        check_len(conf, out.len())?;
         self.used = true;
         let buf = self
             .lossless

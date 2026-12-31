@@ -465,7 +465,8 @@ Suggested fix: add a constant to the size.
 - Port: fixed
 
 Values are squared in their own type, which overflows `int32_t` above 46340. `sz3 -I 32 -a` on values up to 130000
-prints `normErr_norm = 0.000166`; it is 0.000104. `float` data around 1e20 has the same problem.
+prints `normErr_norm = 0.000166`; it is 0.000104. `float` data around 1e20 has the same problem. Differences of
+`int32_t` values, and with them the maximum error, can overflow too.
 
 Suggested fix: convert to `double` first.
 

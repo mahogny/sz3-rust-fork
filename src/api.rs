@@ -80,6 +80,14 @@ pub(crate) fn check_shape(conf: &Config) -> Result<()> {
     Ok(())
 }
 
+/// For the parts of the library that are used on their own, which leave extra values alone.
+pub(crate) fn check_len(conf: &Config, len: usize) -> Result<()> {
+    if len < conf.num {
+        return Err(Error::InvalidArgument("the data is shorter than the dimensions".into()));
+    }
+    Ok(())
+}
+
 fn check_data(conf: &Config, len: usize) -> Result<()> {
     check_shape(conf)?;
     if len != conf.num {

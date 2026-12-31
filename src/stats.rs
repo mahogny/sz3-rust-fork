@@ -128,6 +128,9 @@ impl Quality {
 }
 
 /// Compares two data sets of the same size, which must not be empty.
+///
+/// # Panics
+/// If `ori` is empty or `dec` is shorter.
 pub fn verify(ori: &[f64], dec: &[f64]) -> Quality {
     let n = ori.len() as f64;
     let (mut hi, mut lo) = (ori[0], ori[0]);

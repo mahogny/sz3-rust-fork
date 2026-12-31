@@ -58,7 +58,8 @@ fn usage() -> ! {
          \tsz3 -f -i test.dat    -z test.dat.sz     -3 8 8 128 -M ABS 1e-3 \n\
          \tsz3 -f -z test.dat.sz -o test.dat.sz.out -3 8 8 128 -M REL 1e-3 -a \n\
          \tsz3 -f -i test.dat    -o test.dat.sz.out -3 8 8 128 -M ABS_AND_REL -A 1 -R 1e-3 -a \n\
-         \tsz3 -f -i test.dat    -o test.dat.sz.out -3 8 8 128 -c sz.config \n"
+         \tsz3 -f -i test.dat    -o test.dat.sz.out -3 8 8 128 -c sz.config \n\
+         \tsz3 -f -i test.dat    -o test.dat.sz.out -3 8 8 128 -c sz.config -M ABS 1e-3 -a\n"
     );
     std::process::exit(0);
 }

@@ -101,3 +101,9 @@ See SZ3-B028.
 
 The rest are small buffers, and lists that grow while compressing, such as those of unpredictable values and of BioMD's
 symbols.
+
+### SZ3-D012: sz3 keeps a file name when an option is repeated without one
+- Reason: safety
+- Output: none
+- Upstream: `-o my.out -x` forgets `my.out` and writes to the default name, or crashes if there is none. `-z` is the same
+- Here: writes to `my.out`

@@ -119,6 +119,11 @@ pub struct Config {
     pub interp_beta: f64,
 }
 
+/// Strips what SZ3's INI reader does, which leaves other white space.
+fn trim(s: &str) -> &str {
+    s.trim_matches([' ', '\t', '\r', '\n'])
+}
+
 impl Default for Config {
     fn default() -> Self {
         Config {
@@ -135,7 +140,7 @@ impl Default for Config {
             l2norm_error_bound: 0.0,
             openmp: false,
             quantbin_cnt: 65536,
-            block_size: 0,
+            block_size: 128,
             pred_dim: 0,
             data_type: 0,
             lorenzo: true,
@@ -316,7 +321,7 @@ impl Config {
         let parse_bool = |s: &str| matches!(s.to_lowercase().as_str(), "true" | "1" | "yes" | "on");
         let num_err = |k: &str, v: &str| Error::InvalidArgument(format!("bad value for {k}: {v}"));
         for line in content.lines() {
-            let line = line.trim();
+            let line = trim(line);
             if line.is_empty() || line.starts_with('#') {
                 continue;
             }
@@ -327,7 +332,7 @@ impl Config {
             let Some((key, value)) = line.split_once('=') else {
                 continue;
             };
-            let (key, value) = (key.trim().to_lowercase(), value.trim());
+            let (key, value) = (trim(key).to_lowercase(), trim(value));
             let f = |v: &str| stod(v).ok_or_else(|| num_err(&key, v));
             let i = |v: &str| stoi(v).ok_or_else(|| num_err(&key, v));
             match (section.to_lowercase().as_str(), key.as_str()) {

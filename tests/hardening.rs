@@ -527,3 +527,12 @@ fn data_that_3_3_2_predicted_from_other_memory_is_refused() {
     let z = include_bytes!("data/streams/3.3.2/regression_only_3d.sz");
     assert!(matches!(decompress::<f32>(z), Err(sz3::Error::Unsupported(_))));
 }
+
+#[test]
+fn compressors_refuse_data_shorter_than_the_dimensions() {
+    let mut conf = sz3::Config::new(&[20, 50]).unwrap();
+    conf.abs_error_bound = 1e-3;
+    let mut c = sz3::mdz::ExaaltCompressor::<f32>::new(sz3::quantizer::LinearQuantizer::new(1e-3, 32768), 1);
+    assert!(c.compress(&conf, &mut [0.0; 500], &mut Vec::new(), 1 << 20).is_err());
+    assert!(c.decompress(&conf, &[], &mut [0.0; 500]).is_err());
+}
