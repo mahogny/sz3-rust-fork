@@ -116,3 +116,7 @@ pass against it. See [python/README.md](python/README.md).
 
 `h5z/` builds `libhdf5sz3.so`, the SZ3 HDF5 filter plugin (id 32024), compatible with SZ3's
 H5Z-SZ3 in both directions. See [h5z/README.md](h5z/README.md).
+
+## License
+
+The same as the original SZ3, which this is a translation of; see [LICENSE](LICENSE).
