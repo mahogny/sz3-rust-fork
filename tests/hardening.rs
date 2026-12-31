@@ -638,3 +638,56 @@ fn small_streams_claiming_many_values_fail_early_when_fused() {
     conf.fused = true;
     assert!(sz3::decompress_with::<f32>(&mut conf, &claim).is_err());
 }
+
+#[test]
+fn directions_for_chunks_of_one_row() {
+    for (dims, directions) in [(vec![5, 40], 2), (vec![5, 12, 13], 6), (vec![3, 4, 9, 10], 24)] {
+        let data = wave(dims.iter().product());
+        for direction in 0..directions {
+            for algo in [A::INTERP, A::INTERP_LORENZO] {
+                let mut c = abs_conf(&dims, algo);
+                c.interp_direction = direction;
+                let mut chunks = Vec::new();
+                sz3::api::compress_omp(&mut c, &data, &mut chunks, 1 << 20, dims[0]).unwrap();
+                // the start of any stream, with these chunks
+                let mut z = compress(&c, &data).unwrap()[..8].to_vec();
+                z.put_u64(chunks.len() as u64);
+                z.extend(chunks);
+                c.openmp = true;
+                c.save(&mut z).unwrap();
+                let back = decompress::<f32>(&z).unwrap().1;
+                assert!(data.iter().zip(&back).all(|(a, b)| (a - b).abs() <= 1.001e-3));
+            }
+        }
+    }
+}
+
+#[test]
+fn regression_decompresses_what_it_just_compressed() {
+    use sz3::decomposition::BlockwiseDecomposition;
+    use sz3::predictor::RegressionPredictor;
+    use sz3::quantizer::LinearQuantizer;
+    let mut c = abs_conf(&[12, 12], A::LORENZO_REG);
+    c.block_size = 6;
+    let data: Vec<f32> = (0..144)
+        .map(|i| 100. + (i % 12) as f32 * 0.5 + (i / 12) as f32 * 0.25)
+        .collect();
+    let regression = RegressionPredictor::<f32, 2>::new(6, 1e-3);
+    let mut d = BlockwiseDecomposition::<f32, 2, _, _>::new(&c, regression, LinearQuantizer::new(1e-3, 32768));
+    let bins = d.compress(&c, &mut data.clone()).unwrap();
+    let mut back = vec![0f32; 144];
+    d.decompress(&c, &bins, &mut back).unwrap();
+    assert!(data.iter().zip(&back).all(|(a, b)| (a - b).abs() <= 1.001e-3));
+}
+
+#[test]
+fn biomd_stores_only_the_configured_values() {
+    let mut c = abs_conf(&[50, 3], A::BIOMD);
+    let mut data = wave(200);
+    data[7] = f32::NAN;
+    let mut z = Vec::new();
+    sz3::algo::compress_biomd(&mut c, &data, &mut z, 1 << 20).unwrap();
+    let mut raw = Vec::new();
+    raw.put_slice(&data[..150]);
+    assert_eq!(Zstd::default().decompress(&z, 600).unwrap(), raw);
+}

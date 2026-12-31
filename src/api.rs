@@ -264,6 +264,27 @@ fn minmax_element<F: SzFloat>(v: &[F]) -> (F, F) {
     (mn, mx)
 }
 
+/// The interpolation direction for a chunk of shape `dims`, of which those of 1 are dropped and `left`
+/// remain. A direction is the index of a permutation of the dimensions, in lexicographic order. If
+/// there are not as many for what remains, this is that of the remaining dimensions in the same order.
+fn chunk_direction(direction: u8, dims: &[usize], left: usize) -> u8 {
+    let count = |n: usize| (1..=n).product::<usize>();
+    let mut rest = direction as usize;
+    if rest < count(left) || rest >= count(dims.len()) {
+        return direction;
+    }
+    let mut unused: Vec<usize> = (0..dims.len()).collect();
+    let mut order = Vec::with_capacity(dims.len());
+    while !unused.is_empty() {
+        let below = count(unused.len() - 1);
+        order.push(unused.remove(rest / below));
+        rest %= below;
+    }
+    order.retain(|&d| dims[d] > 1);
+    let rank = |i: usize| order[i + 1..].iter().filter(|&&d| d < order[i]).count() * count(order.len() - 1 - i);
+    (0..order.len()).map(rank).sum::<usize>() as u8
+}
+
 /// SZ3's OpenMP layout (`SZ_compress_OMP`): the data is split into `threads` chunks along the first
 /// dimension (the atoms for BioMD 3-D data), compressed in parallel; written as the chunk count
 /// (i32), each chunk's config, each chunk's size (u64), then the chunks.
@@ -303,6 +324,7 @@ pub fn compress_omp<F: SzFloat>(
         dims[split] = hi - lo;
         let mut c = base.clone();
         c.set_dims(&dims)?;
+        c.interp_direction = chunk_direction(base.interp_direction, &dims, c.dims.len());
         let cap = 8 + Zstd::compress_bound(c.num * F::SIZE);
         let mut gathered;
         let chunk: &[F] = if outer > 1 {

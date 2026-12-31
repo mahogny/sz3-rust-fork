@@ -86,6 +86,10 @@ impl<T: SzFloat, const N: usize, E: Encoder + Default> Predictor<T, N> for Regre
         if self.coeff_index + N + 1 > self.coeff_bins.len() {
             return corrupt("ran out of regression coefficients while decompressing");
         }
+        if self.coeff_index == 0 {
+            // Without `load`, it still holds those of the last block compressed.
+            self.current_coeffs = [T::ZERO; 5];
+        }
         for i in 0..N {
             let b = self.coeff_bins[self.coeff_index];
             self.coeff_index += 1;
@@ -143,7 +147,6 @@ impl<T: SzFloat, const N: usize, E: Encoder + Default> Predictor<T, N> for Regre
             let n = usize::try_from(n).or_else(|_| corrupt("coefficient count overflows"))?;
             enc.load(r, n)?;
             self.coeff_bins = enc.decode(r, n)?;
-            self.current_coeffs = [T::ZERO; 5];
         }
         Ok(())
     }

@@ -181,7 +181,7 @@ pub fn compress_biomd<T: SzFloat>(conf: &mut Config, data: &[T], out: &mut Vec<u
         Err(Error::Fallback(_)) => {
             conf.cmpr_algo = algo::LOSSLESS;
             let mut raw = Vec::new();
-            crate::bytes::ByteWriter::put_slice(&mut raw, data);
+            crate::bytes::ByteWriter::put_slice(&mut raw, &data[..conf.num]);
             Zstd::default().compress(&raw, out, cap)
         }
         r => r,

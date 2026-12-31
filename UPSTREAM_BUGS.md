@@ -2,7 +2,7 @@
 
 - Format: 1
 - Upstream: SZ3 3.4.0, commit 36430a96a491484f1774ec3e256d9573cc35e410
-- Audited: 2026-12-31, 9 rounds
+- Audited: 2026-12-31, 10 rounds
 - Not covered: the ParaView reader, which is not ported, big-endian and 32-bit targets
 
 ### SZ3-B001: ALGO_LORENZO_REG writes streams that cannot be decompressed
@@ -25,6 +25,8 @@ overflows. For example `float` data of shape 7x7x7, ABS 1e-3, smooth, with the l
 values -3e38 and 3e38; or finite data with a bound near the largest `float`, whose noise estimate overflows. Compression
 succeeds; decompression fails with "ran out of predictor selections while decompressing". The default algorithm is not
 affected.
+
+3.3.2 does the same. It sometimes reads such data itself, past the end of the selections; the port and 3.4.0 refuse it.
 
 Suggested fix: take the minimum among the valid predictors only, and record a selection when all decline. The bytes of
 streams that can be decompressed today do not change, except with bounds near the largest value of the type, where data
@@ -739,3 +741,43 @@ The port does the same: HDF5 does not tell a filter which values are real. An AB
 or a fill value of NaN avoid it.
 
 Suggested fix: document it.
+
+### SZ3-B041: OpenMP compression fails for some interpolation directions, depending on the threads
+- Type: logic
+- Effect: rejects-valid
+- Trigger: option
+- Severity: medium
+- Security: no
+- Evidence: reproduced
+- Location: include/SZ3/api/impl/SZImplOMP.hpp, SZ_compress_OMP
+- Upstream: found in 36430a96a491; latest checked: 36430a96a491 (2026-12-31); reported: no
+- Port: fixed
+
+A chunk of one row loses that dimension in `setDims`, but keeps `interpDirection`, an index into the permutations of all
+dimensions. If there are fewer for the rest, `InterpolationDecomposition` refuses it.
+
+Reproduction: 10 x 200 x 300 `float`, `sin(.01 i)`, ABS 1e-3, ALGO_INTERP, `interpDirection` 5, OpenMP. With 4 threads
+it works, with 8 it throws "direction sequence id is out of range".
+
+Suggested fix: give such chunks the index of the remaining dimensions in the same order. Each stores its own `Config`,
+so all versions can read them.
+
+### SZ3-B042: RegressionPredictor cannot decompress what it just compressed
+- Type: logic
+- Effect: wrong-result
+- Trigger: option
+- Severity: medium
+- Security: no
+- Evidence: reproduced
+- Location: include/SZ3/predictor/RegressionPredictor.hpp, predecompress_block
+- Upstream: found in 36430a96a491; latest checked: 36430a96a491 (2026-12-31); reported: no
+- Port: fixed
+
+Only `load` sets the previous coefficients to 0. Without it the first block of a decompression starts with those of the
+last block compressed, and all others are off. Other predictors work without `load`. The API and the tools always call
+it.
+
+Reproduction: `BlockwiseDecomposition` with it alone, 12 x 12 `float` `100 + .5 x + .25 y`, blocks of 6, bound 1e-3;
+`compress`, then `decompress` with the same object. The largest error is 3.75, with no message.
+
+Suggested fix: set them to 0 before the first block.
