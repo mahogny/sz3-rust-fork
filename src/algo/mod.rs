@@ -42,6 +42,8 @@ fn quantizer<T: SzFloat>(conf: &Config) -> Q<T> {
 
 // ---------------------------------------------------------------- no prediction
 
+/// Appends the stream to `out`. `data` becomes what decompression gives, and `conf` changes as in
+/// [`crate::compress_with`].
 pub fn compress_nopred<T: SzFloat>(conf: &mut Config, data: &mut [T], out: &mut Vec<u8>, cap: usize) -> Result<usize> {
     prepare(conf, data.len())?;
     cal_abs_error_bound(conf, data, None)?;
@@ -146,6 +148,8 @@ impl<T: SzFloat, const N: usize> Predictor<T, N> for BoxedPredictor<T, N> {
     }
 }
 
+/// Appends the stream to `out`. `data` becomes what decompression gives, and `conf` changes as in
+/// [`crate::compress_with`].
 pub fn compress_lorenzo_reg<T: SzFloat, const N: usize>(
     conf: &mut Config,
     data: &mut [T],
@@ -224,6 +228,8 @@ pub fn decompress_biomd<T: SzFloat>(conf: &Config, cmp: &[u8], out: &mut [T]) ->
 
 const ANCHOR_STRIDES: [i32; 4] = [4096, 128, 32, 16];
 
+/// Appends the stream to `out`. `data` becomes what decompression gives, and `conf` changes as in
+/// [`crate::compress_with`].
 pub fn compress_interp<T: SzFloat, const N: usize>(
     conf: &mut Config,
     data: &mut [T],
@@ -294,6 +300,9 @@ fn lorenzo_test<T: SzFloat, const N: usize>(blocks: &[Vec<T>], conf: &Config, ca
 
 /// `ALGO_INTERP_LORENZO`: tunes interpolation (kernel, direction, level error bounds) on sampled
 /// blocks, and for 1-D data tries Lorenzo, then compresses with the winner.
+///
+/// Appends the stream to `out`. `data` becomes what decompression gives, and `conf` changes as in
+/// [`crate::compress_with`].
 pub fn compress_interp_lorenzo<T: SzFloat, const N: usize>(
     conf: &mut Config,
     data: &mut [T],

@@ -291,3 +291,64 @@ fn endless_files_are_not_read_whole() {
         assert!(String::from_utf8_lossy(&r.stderr).contains(message), "{args:?}");
     }
 }
+
+#[test]
+fn bounds_are_given_or_refused() {
+    let dir = work_dir("cli_bounds");
+    let path = |name: &str| dir.join(name).to_str().unwrap().to_string();
+    let (z, conf) = (path("a.sz"), path("a.config"));
+    std::fs::write(&conf, "[GlobalSettings]\nRelErrorBound = 1e-4\nAbsErrorBound = 1e-2\n").unwrap();
+    let run = |extra: &[&str]| {
+        let base = ["-f", "-i", INPUT, "-3", "128", "8", "8", "-z", &z];
+        sz3(&[&base[..], extra].concat())
+    };
+    let refused = [
+        &["-M", "ABS_OR_REL", "1e-5"][..],
+        &["-M", "ABS_AND_REL", "1e-5", "-A", "1", "-R", "1e-3"],
+        &["-M", "ABS_OR_REL", "-R", "1e-5"],
+        &["-M", "ABS_AND_REL", "-A", "1e-5"],
+        &["-M", "ABS"],
+        &["-M", "REL"],
+        &["-M", "PSNR"],
+        &["-M", "NORM", "-A", "1"],
+    ];
+    for args in refused {
+        let r = run(args);
+        assert!(!r.status.success(), "{args:?}");
+        assert!(String::from_utf8_lossy(&r.stderr).contains("bound"), "{args:?}");
+    }
+    let taken = [
+        &["-M", "ABS_OR_REL", "-A", "1e-3", "-R", "1e-5"][..],
+        &["-M", "ABS_AND_REL", "-c", &conf],
+        &["-M", "REL", "-c", &conf],
+        &["-M", "ABS", "-A", "1e-3"],
+        &["-M", "PSNR", "-S", "60"],
+        &["-M", "NORM", "1"],
+    ];
+    for args in taken {
+        assert!(run(args).status.success(), "{args:?}");
+    }
+    for line in ["ErrorBoundMode = VR_REL", "CmprAlgo = LOSSLESS"] {
+        std::fs::write(&conf, format!("[GlobalSettings]\n{line}\n")).unwrap();
+        let r = run(&["-c", &conf]);
+        assert!(!r.status.success());
+        assert!(String::from_utf8_lossy(&r.stderr).contains("bad value"), "{line}");
+    }
+}
+
+#[test]
+fn analysis_keeps_the_original() {
+    let dir = work_dir("cli_original");
+    let path = |name: &str| dir.join(name).to_str().unwrap().to_string();
+    let (data, link, out) = (path("data"), path("link"), path("out"));
+    std::fs::copy(INPUT, &data).unwrap();
+    let _ = std::fs::remove_file(&link);
+    std::fs::hard_link(&data, &link).unwrap();
+    for z in [&data, &link] {
+        let r = sz3(&[
+            "-f", "-i", &data, "-3", "128", "8", "8", "-M", "ABS", "1e-3", "-z", z, "-o", &out, "-a",
+        ]);
+        assert!(!r.status.success());
+        assert!(std::fs::read(&data).unwrap() == std::fs::read(INPUT).unwrap());
+    }
+}

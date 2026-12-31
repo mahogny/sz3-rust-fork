@@ -12,13 +12,19 @@ use crate::compressor::GenericCompressor;
 use crate::config::{Config, eb};
 use crate::decomposition::TimeSeriesDecomposition;
 use crate::encoder::{Encoder, HuffmanEncoder};
-use crate::error::{Error, Result};
+use crate::error::{Error, Result, with_room, zeros};
 use crate::kmeans::get_cluster;
 use crate::lossless::{Lossless, Zstd};
 use crate::predictor::{ComposedPredictor, LorenzoPredictor, Predictor, RegressionPredictor};
 use crate::quantizer::{LinearQuantizer, Quantizer};
 use crate::stats::cal_abs_error_bound;
 use crate::types::SzFloat;
+
+fn copy<T: Copy>(v: &[T]) -> Result<Vec<T>> {
+    let mut c = with_room(v.len())?;
+    c.extend_from_slice(v);
+    Ok(c)
+}
 
 pub const COMPRESSOR_NAMES: [&str; 5] = ["VQ", "VQT", "MT", "LR", "TS"];
 
@@ -81,6 +87,9 @@ impl<T: SzFloat> ExaaltCompressor<T> {
         Ok((conf.dims[0], conf.dims[1]))
     }
 
+    /// Appends the stream to `out` and returns its size. `data` becomes what decompression gives.
+    /// The stream does not hold the levels or the shape: [`ExaaltCompressor::decompress`] has to get
+    /// the same, or it gives other values without an error.
     pub fn compress(&mut self, conf: &Config, data: &mut [T], out: &mut Vec<u8>, cap: usize) -> Result<usize> {
         check_len(conf, data.len())?;
         if std::mem::replace(&mut self.used, true) {
@@ -92,8 +101,8 @@ impl<T: SzFloat> ExaaltCompressor<T> {
         if num == 0 {
             return Err(Error::InvalidArgument("no data".into()));
         }
-        let mut quant = vec![0i32; num];
-        let mut pred = vec![0i32; num];
+        let mut quant = zeros::<i32>(num)?;
+        let mut pred = zeros::<i32>(num)?;
         let ln = self.level_num;
         let mut l0 = self.quantize_to_level(data[0]);
         pred[0] = l0.wrapping_add(ln);
@@ -107,7 +116,7 @@ impl<T: SzFloat> ExaaltCompressor<T> {
             }
         } else {
             let (d0, d1) = Self::dims2(conf)?;
-            let mut levels = vec![0i32; d1];
+            let mut levels = zeros::<i32>(d1)?;
             levels[0] = l0;
             for i in 1..d1 {
                 levels[i] = self.quantize_to_level(data[i]);
@@ -152,6 +161,8 @@ impl<T: SzFloat> ExaaltCompressor<T> {
         self.lossless.compress(&buf, out, cap)
     }
 
+    /// The reverse of [`ExaaltCompressor::compress`], for a new object with the same levels (see
+    /// `set_level`), `timestep_op` and shape.
     pub fn decompress(&mut self, conf: &Config, cmp: &[u8], out: &mut [T]) -> Result<()> {
         check_len(conf, out.len())?;
         if conf.num == 0 {
@@ -182,7 +193,7 @@ impl<T: SzFloat> ExaaltCompressor<T> {
             }
         } else {
             let (d0, d1) = Self::dims2(conf)?;
-            let mut levels = vec![0i32; d1];
+            let mut levels = zeros::<i32>(d1)?;
             levels[0] = l;
             for i in 1..d1 {
                 l = l.wrapping_add(pred[i].wrapping_sub(ln));
@@ -286,7 +297,7 @@ where
         return Ok((size, None, ct, 0.0));
     }
     let t = Instant::now();
-    let mut v = vec![T::ZERO; conf.num];
+    let mut v = zeros::<T>(conf.num)?;
     decompress(c, &out, &mut v)?;
     Ok((size, Some(v), ct, t.elapsed().as_secs_f64()))
 }
@@ -379,12 +390,12 @@ fn select<T: SzFloat>(
         r.0
     };
     if levels.2 > 0 {
-        sizes[0] = time(compress_vq(&conf, &mut window.to_vec(), false, 0, levels)?);
-        sizes[1] = time(compress_vq(&conf, &mut window.to_vec(), false, 1, levels)?);
+        sizes[0] = time(compress_vq(&conf, &mut copy(window)?, false, 0, levels)?);
+        sizes[1] = time(compress_vq(&conf, &mut copy(window)?, false, 1, levels)?);
     } else {
-        sizes[3] = time(compress_lr(&conf, &mut window.to_vec(), false)?);
+        sizes[3] = time(compress_lr(&conf, &mut copy(window)?, false)?);
     }
-    sizes[2] = time(compress_mt(&conf, &mut window.to_vec(), Some(ts0), false)?);
+    sizes[2] = time(compress_mt(&conf, &mut copy(window)?, Some(ts0), false)?);
     // first minimum
     let mut best = 0;
     for i in 1..sizes.len() {
@@ -397,6 +408,8 @@ fn select<T: SzFloat>(
 
 /// Compresses (and decompresses into `dec`) a `(frames, atoms)` trajectory of one coordinate in
 /// batches of `batch_size` frames (0: all); `method` -1 selects per 50 batches (`MDZ_Compress`).
+///
+/// Relative, PSNR and combined bounds refer to the values of each batch, a norm to all data.
 pub fn mdz_compress_2d(
     mut conf: Config,
     input: &[f32],
@@ -417,7 +430,7 @@ pub fn mdz_compress_2d(
     let batch_size = if batch_size == 0 { dims[0] } else { batch_size };
     let method_batch = if method == -1 { 50 } else { 0 };
     let requested = conf.clone();
-    let ts0: Vec<f32> = input[..dims[1]].to_vec();
+    let ts0: Vec<f32> = copy(&input[..dims[1]])?;
     let mut levels = (0f32, 0f32, 0i32);
     if method != 2 && method != 3 && method != 4 {
         let mut sample_num = (0.1 * dims[1] as f64) as usize;
@@ -459,7 +472,7 @@ pub fn mdz_compress_2d(
             current = select(conf.clone(), ts, input, levels, &ts0, batch_size, report)? as i32;
         }
         report.batches.push((ts, ts + conf.dims[0] - 1, current as usize));
-        let mut batch = data.to_vec();
+        let mut batch = copy(data)?;
         let r = match current {
             0 | 1 => compress_vq(&conf, &mut batch, true, current, levels)?,
             2 => {
@@ -501,7 +514,7 @@ pub fn mdz_compress_3d(
     }
     check_len(conf, input.len().min(dec.len()))?;
     let (d0, d1, d2) = (conf.dims[0], conf.dims[1], conf.dims[2]);
-    let mut planar = vec![0f32; conf.num];
+    let mut planar = zeros::<f32>(conf.num)?;
     for f in 0..d0 {
         for a in 0..d1 {
             for c in 0..d2 {
@@ -509,7 +522,7 @@ pub fn mdz_compress_3d(
             }
         }
     }
-    let mut out = vec![0f32; conf.num];
+    let mut out = zeros::<f32>(conf.num)?;
     for c in 0..d2 {
         let mut c2 = conf.clone();
         c2.dims = vec![d0, d1];

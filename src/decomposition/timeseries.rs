@@ -8,7 +8,7 @@ use super::Decomposition;
 use crate::blockwise::{BlockCount, Padded};
 use crate::bytes::Reader;
 use crate::config::Config;
-use crate::error::{Error, Result, corrupt};
+use crate::error::{Error, Result, corrupt, with_room, zeros};
 use crate::predictor::{LorenzoPredictor, Predictor, past_overflow};
 use crate::quantizer::Quantizer;
 use crate::types::SzFloat;
@@ -57,7 +57,7 @@ impl<T: SzFloat, P: Predictor<T, 1>, Q: Quantizer<T>> Decomposition<T> for TimeS
     fn compress(&mut self, conf: &Config, data: &mut [T]) -> Result<Vec<i32>> {
         let (steps, points, bs) = Self::shape(conf)?;
         self.check_ts0(points)?;
-        let mut bins = Vec::with_capacity(conf.num);
+        let mut bins = with_room(conf.num)?;
         let ts0_recon: Vec<T> = if let Some(ts0) = &self.ts0 {
             for j in 0..points {
                 bins.push(self.quantizer.quantize_and_overwrite(&mut data[j], ts0[j]));
@@ -89,7 +89,7 @@ impl<T: SzFloat, P: Predictor<T, 1>, Q: Quantizer<T>> Decomposition<T> for TimeS
                     break;
                 }
             }
-            let mut v = vec![T::ZERO; points];
+            let mut v = zeros::<T>(points)?;
             padded.copy_out(&mut v);
             v
         };

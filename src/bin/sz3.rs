@@ -299,6 +299,21 @@ fn fmt_text<T: SzData + std::fmt::Display>(x: &T) -> String {
     }
 }
 
+/// Whether two paths lead to one file, also by a link.
+fn same_file(a: &Path, b: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let id = |p: &Path| std::fs::metadata(p).ok().map(|m| (m.dev(), m.ino()));
+        id(a).is_some() && id(a) == id(b)
+    }
+    #[cfg(not(unix))]
+    {
+        let id = |p: &Path| std::fs::canonicalize(p).ok();
+        id(a).is_some() && id(a) == id(b)
+    }
+}
+
 /// Returns the compressed data if it was not written to a file.
 fn run_compress<T: SzData>(a: &Args, conf: &Config) -> Result<Option<Vec<u8>>, String> {
     let inp = Path::new(a.in_path.as_deref().unwrap());
@@ -321,6 +336,9 @@ fn run_compress<T: SzData>(a: &Args, conf: &Config) -> Result<Option<Vec<u8>>, S
         .unwrap_or_else(|| with_suffix(inp.as_os_str(), ".sz"));
     let path = Path::new(&out);
     let out = path.display();
+    if a.print_cmp_results && a.decompression && same_file(path, inp) {
+        return Err(format!("-a needs the original data, which {out} would replace"));
+    }
     std::fs::write(path, &bytes).map_err(|e| format!("cannot write {out}: {e}"))?;
     report();
     outln!("compressed data file = {out}");
@@ -401,6 +419,24 @@ fn process(a: &Args) -> Result<(), String> {
             conf.error_bound_mode = eb::REL;
         }
         let v = a.eb;
+        // Without a bound the defaults would count, 1e-3 or 0, which nobody asked for.
+        let missing = |given: Option<f64>, option: &str| {
+            if given.is_none() && v.is_none() && a.con_path.is_none() && a.compression {
+                return Err(format!("the error bound mode {mode} needs a bound: {option}"));
+            }
+            Ok(())
+        };
+        match conf.error_bound_mode {
+            eb::ABS => missing(a.abs, "-A")?,
+            eb::REL => missing(a.rel, "-R")?,
+            eb::PSNR => missing(a.psnr, "-S")?,
+            eb::L2NORM => missing(a.norm, "-N")?,
+            _ if v.is_some() => return Err(format!("{mode} takes two bounds: give them with -A and -R")),
+            _ => {
+                missing(a.abs, "-A")?;
+                missing(a.rel, "-R")?;
+            }
+        }
         match conf.error_bound_mode {
             eb::ABS => conf.abs_error_bound = v.unwrap_or(conf.abs_error_bound),
             eb::REL => conf.rel_error_bound = v.unwrap_or(conf.rel_error_bound),

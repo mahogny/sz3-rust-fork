@@ -2,7 +2,7 @@
 
 - Format: 1
 - Upstream: SZ3 3.4.0, commit 36430a96a491484f1774ec3e256d9573cc35e410
-- Audited: 2026-12-31, 13 rounds
+- Audited: 2026-12-31, 14 rounds
 - Not covered: the ParaView reader, which is not ported, big-endian and 32-bit targets
 
 ### SZ3-B001: ALGO_LORENZO_REG writes streams that cannot be decompressed
@@ -200,7 +200,7 @@ decode to other values than with `-fwrapv`. The result has no meaning either way
 ARM, regression coefficients then differ in the last bits from those on x86-64 without FMA. All streams of 3.4.0
 decompress within the bound everywhere (except for SZ3-B037; for those of 3.3.2 see SZ3-B034), but the same input does
 not give the same bytes. Seen in 6 of 692 test cases. The absolute bound for a PSNR can differ the same way, and with
-it all bytes: seen in about 3% of cases with PSNR or norm bounds, mostly at a PSNR of 20.
+it the bytes of any data: always for some values of the PSNR, such as 20, and not for 40, 60 and 80.
 
 ### SZ3-B012: mdz sorts data that may hold NaN
 - Type: portability
@@ -813,3 +813,39 @@ Reproduction: 100 x 300 `float`, `sin(.01 i)`, `absErrorBound` 0.1, `relErrorBou
 10, method 2. The largest error is 0.09998, and should be 2e-5. EB_PSNR with 100 gives a PSNR of 30.8.
 
 Suggested fix: call `calAbsErrorBound` for each batch, with the size of all data for the norm, or refuse these modes.
+
+### SZ3-B044: sz3 drops the bound given with ABS_OR_REL and uses default bounds without a message
+- Type: validation
+- Effect: wrong-result
+- Trigger: option
+- Severity: medium
+- Security: no
+- Evidence: reproduced
+- Location: tools/sz3/sz3.cpp:448, main
+- Upstream: found in 36430a96a491; latest checked: 36430a96a491 (2026-12-31); reported: no
+- Port: fixed
+
+The help says that a bound "can be set directly after the error control mode". With ABS_AND_REL and ABS_OR_REL the
+number is read and dropped. A mode without any bound is accepted too. The defaults then count: 1e-3 for ABS, and 0 for
+the others.
+
+Reproduction: 100000 `float`, a random walk, `-M ABS_OR_REL 1e-5`: the largest error is 1e-3, and the exit code 0. The
+same with `-M ABS_OR_REL -R 1e-5`. `-M PSNR` compresses for a PSNR of 0, with errors of 56.
+
+Suggested fix: refuse a number after these two modes, and modes whose bounds come neither from an option nor from `-c`.
+
+### SZ3-B045: Unknown names in a configuration file are ignored
+- Type: validation
+- Effect: wrong-result
+- Trigger: option
+- Severity: medium
+- Security: no
+- Evidence: reproduced
+- Location: include/SZ3/utils/Config.hpp, match_enum
+- Upstream: found in 36430a96a491; latest checked: 36430a96a491 (2026-12-31); reported: no
+- Port: fixed
+
+`match_enum` leaves the value as it was if no name matches. `ErrorBoundMode = VR_REL` with `RelErrorBound = 1e-6` then
+compresses with ABS 1e-3, with no message, though `sz3 -M` knows that name. The same goes for misspelt algorithms.
+
+Suggested fix: throw, as for numbers that cannot be read.

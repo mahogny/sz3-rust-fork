@@ -2,7 +2,7 @@
 
 - Format: 1
 - Upstream: SZ3 3.4.0, commit 36430a96a491484f1774ec3e256d9573cc35e410
-- Audited: 2026-12-31, 13 rounds
+- Audited: 2026-12-31, 14 rounds
 - Not covered: none known
 
 Streams are byte-identical for the same input, settings and zstd version (1.5.7), except as listed here and for
@@ -29,7 +29,8 @@ Only the choice of levels is affected, and with it the ratio, by less than 1% in
 - Here: an error
 
 `mdz` also refuses dimensions and batch sizes such as `5x`, which SZ3 reads as 5, and a batch size of -1. `sz3 -I 64x`
-is refused too. Error bounds may be followed by other text, as in SZ3.
+is refused too. Error bounds may be followed by other text, as in SZ3. So are modes without a bound (SZ3-B044) and
+unknown names in a configuration file (SZ3-B045).
 
 ### SZ3-D004: A quantbin_cnt of INT_MIN wraps
 - Reason: portability
@@ -91,6 +92,9 @@ See SZ3-B015.
 - Output: none
 - Upstream: printed only when HDF5, from 1.14.5, has paused its error stack
 - Here: printed to standard error, as well as put on the error stack
+
+The message that chunks are stored uncompressed because of settings of 3.3.2 comes once per process, as nothing is wrong
+with them.
 
 ### SZ3-D010: sz3 writes no temporary file
 - Reason: safety

@@ -161,6 +161,9 @@ pub fn compress<T: SzData>(conf: &Config, data: &[T]) -> Result<Vec<u8>> {
 
 /// As [`compress`], leaving in `conf` the configuration that was stored (absolute error bound,
 /// chosen algorithm and settings).
+///
+/// The bound is then an absolute one for this data, and the algorithm may be the lossless one: start
+/// from the original configuration for other data.
 pub fn compress_with<T: SzData>(conf: &mut Config, data: &[T]) -> Result<Vec<u8>> {
     let bound = compress_size_bound::<T>(conf);
     compress_with_capacity(conf, data, bound)
@@ -296,7 +299,8 @@ fn chunk_direction(direction: u8, dims: &[usize], left: usize) -> u8 {
 
 /// SZ3's OpenMP layout (`SZ_compress_OMP`): the data is split into `threads` chunks along the first
 /// dimension (the atoms for BioMD 3-D data), compressed in parallel; written as the chunk count
-/// (i32), each chunk's config, each chunk's size (u64), then the chunks.
+/// (i32), each chunk's config, each chunk's size (u64), then the chunks. Changes `conf` as
+/// [`compress_with`] does.
 pub fn compress_omp<F: SzFloat>(
     conf: &mut Config,
     data: &[F],
@@ -379,7 +383,8 @@ pub fn compress_omp<F: SzFloat>(
 }
 
 /// `SZ_compress_dispatcher`: picks the algorithm, falls back to lossless when the bound is not
-/// positive and finite, the output does not fit, or lossless compresses better.
+/// positive and finite, the output does not fit, or lossless compresses better. Changes `conf` as
+/// [`compress_with`] does.
 pub fn dispatch_compress<F: SzFloat>(conf: &mut Config, data: &[F], out: &mut Vec<u8>, cap: usize) -> Result<usize> {
     check_data(conf, data.len())?;
     conf.sz3_data_ver = version_int(SZ3_DATA_VER);

@@ -401,15 +401,7 @@ pub unsafe extern "C" fn H5Pset_sz3(
     l2norm_error_bound: f64,
 ) -> herr_t {
     let r = (|| -> FResult<()> {
-        if !(0..=algo::BIOMDXTC as c_int).contains(&cmpr_algo) {
-            return fail(Kind::PlineValue, format!("unknown SZ3 algorithm {cmpr_algo}"));
-        }
-        if cmpr_algo == algo::BIOMDXTC as c_int {
-            return fail(
-                Kind::PlineValue,
-                "SZ3 ALGO_BIOMDXTC was removed in 3.4.0; use H5Z_SZ3_ALGO_BIOMD",
-            );
-        }
+        check_algorithm(cmpr_algo)?;
         if !(0..=5).contains(&error_bound_mode) {
             return fail(
                 Kind::PlineValue,
@@ -441,8 +433,22 @@ pub unsafe extern "C" fn H5Pset_sz3(
     }
 }
 
+fn check_algorithm(cmpr_algo: c_int) -> FResult<()> {
+    if !(0..=algo::BIOMDXTC as c_int).contains(&cmpr_algo) {
+        return fail(Kind::PlineValue, format!("unknown SZ3 algorithm {cmpr_algo}"));
+    }
+    if cmpr_algo == algo::BIOMDXTC as c_int {
+        return fail(
+            Kind::PlineValue,
+            "SZ3 ALGO_BIOMDXTC was removed in 3.4.0; use H5Z_SZ3_ALGO_BIOMD",
+        );
+    }
+    Ok(())
+}
+
 fn set_local_impl(dcpl: hid_t, type_id: hid_t, space: hid_t) -> FResult<()> {
     let mut conf = conf_from_h5(dcpl)?.unwrap_or_default();
+    check_algorithm(conf.cmpr_algo as c_int)?;
     let mut dims = [0 as hsize_t; H5S_MAX_RANK];
     // SAFETY: space is a dataspace id; dims holds H5S_MAX_RANK entries.
     let nd = unsafe { H5Sget_simple_extent_dims(space, dims.as_mut_ptr(), std::ptr::null_mut()) };

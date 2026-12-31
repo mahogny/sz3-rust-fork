@@ -113,6 +113,7 @@ impl Lossless for Zstd {
         let frame_cap = (cap - 8).min(backend::bound(src.len()));
         let mut frame = zeros::<u8>(frame_cap)?;
         let n = backend::compress(&mut frame, src, self.level)?;
+        out.try_reserve(n + 8).map_err(|_| Error::OutOfMemory(n + 8))?;
         out.put_u64(src.len() as u64);
         out.extend_from_slice(&frame[..n]);
         Ok(n + 8)
@@ -148,6 +149,7 @@ impl Lossless for Bypass {
         if src.len() > cap {
             return Err(Error::BufferTooSmall);
         }
+        out.try_reserve(src.len()).map_err(|_| Error::OutOfMemory(src.len()))?;
         out.extend_from_slice(src);
         Ok(src.len())
     }

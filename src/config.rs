@@ -329,7 +329,8 @@ impl Config {
         Ok(())
     }
 
-    /// Reads settings from INI text (`[GlobalSettings]`, `[AlgoSettings]`).
+    /// Reads settings from INI text (`[GlobalSettings]`, `[AlgoSettings]`). Unknown keys are left out;
+    /// unknown names of algorithms and error bound modes are an error.
     pub fn load_ini(&mut self, content: &str) -> Result<()> {
         let mut section = String::new();
         let parse_bool = |s: &str| matches!(s.to_lowercase().as_str(), "true" | "1" | "yes" | "on");
@@ -349,9 +350,16 @@ impl Config {
             let (key, value) = (trim(key).to_lowercase(), trim(value));
             let f = |v: &str| stod(v).ok_or_else(|| num_err(&key, v));
             let i = |v: &str| stoi(v).ok_or_else(|| num_err(&key, v));
+            let named = |table: &[(&str, u8)], out: &mut u8| {
+                if !table.iter().any(|(k, _)| k.eq_ignore_ascii_case(value)) {
+                    return Err(num_err(&key, value));
+                }
+                match_enum(value, table, out);
+                Ok(())
+            };
             match (section.to_lowercase().as_str(), key.as_str()) {
-                ("globalsettings", "cmpralgo") => match_enum(value, ALGO_MAP, &mut self.cmpr_algo),
-                ("globalsettings", "errorboundmode") => match_enum(value, EB_MAP, &mut self.error_bound_mode),
+                ("globalsettings", "cmpralgo") => named(ALGO_MAP, &mut self.cmpr_algo)?,
+                ("globalsettings", "errorboundmode") => named(EB_MAP, &mut self.error_bound_mode)?,
                 ("globalsettings", "abserrorbound") => self.abs_error_bound = f(value)?,
                 ("globalsettings", "relerrorbound") => self.rel_error_bound = f(value)?,
                 ("globalsettings", "psnrerrorbound") => self.psnr_error_bound = f(value)?,
@@ -361,7 +369,7 @@ impl Config {
                 ("algosettings", "lorenzo2ndorder") => self.lorenzo2 = parse_bool(value),
                 ("algosettings", "regression") => self.regression = parse_bool(value),
                 ("algosettings", "regression2ndorder") => self.regression2 = parse_bool(value),
-                ("algosettings", "interpolationalgo") => match_enum(value, INTERP_ALGO_MAP, &mut self.interp_algo),
+                ("algosettings", "interpolationalgo") => named(INTERP_ALGO_MAP, &mut self.interp_algo)?,
                 ("algosettings", "interpolationdirection") => self.interp_direction = i(value)? as u8,
                 ("algosettings", "blocksize") => self.block_size = i(value)?,
                 ("algosettings", "quantizationbintotal") => self.quantbin_cnt = i(value)?,

@@ -186,6 +186,10 @@ def main():
                 return "d" not in f
         opts = tuple(SZ3(absolute=1e-4).cd_values)
         check("other-settings-refused", refused(dcpl=a.id.get_create_plist(), compression_opts=opts))
+        for number in 6, 200:
+            cd = list(opts)
+            cd[3] = cd[3] & 0xffffff | number << 24
+            check(f"algorithm-{number}-refused", refused(compression_opts=tuple(cd)))
         check("shuffle-before-sz3-refused", refused(shuffle=True, compression_opts=opts))
         check("scaleoffset-before-sz3-refused", refused(scaleoffset=3, compression_opts=opts))
         f.create_dataset("e", data=v, chunks=(20, 50), compression=32024, shuffle=True,

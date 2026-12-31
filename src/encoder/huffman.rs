@@ -34,6 +34,8 @@ struct Multi {
 }
 
 const MULTI_BITS: u32 = 12;
+/// With fewer bins, making the table of [`Multi`] takes longer than it saves.
+const MULTI_MIN_BINS: usize = 4096;
 
 #[derive(Clone)]
 pub struct HuffmanEncoder {
@@ -303,7 +305,7 @@ impl HuffmanEncoder {
             let used = br.bytes();
             r.skip(used)?;
         }
-        self.build_decoder()
+        self.build_decoder(max_bins >= MULTI_MIN_BINS)
     }
 
     fn read_table(&mut self, r: &mut BitReader, d: usize) -> Result<()> {
@@ -341,7 +343,7 @@ impl HuffmanEncoder {
         Ok(())
     }
 
-    fn build_decoder(&mut self) -> Result<()> {
+    fn build_decoder(&mut self, multi: bool) -> Result<()> {
         let d = self.syms.len();
         if d < 2 {
             return Ok(());
@@ -384,6 +386,9 @@ impl HuffmanEncoder {
                 };
                 self.table[lo..lo + (1 << (tb - l))].fill(e);
             }
+        }
+        if !multi {
+            return Ok(());
         }
         // the table's ranks fit in u16: they number the codes of at most TABLE_BITS bits
         let mb = MULTI_BITS as usize;
@@ -442,14 +447,12 @@ impl HuffmanEncoder {
         let zero_sym = self.sorted[0];
         let one_runs = self.count[1] == 2;
         let one_sym = if one_runs { self.sorted[1] } else { 0 };
-        let Some(multi) = self.multi.as_deref() else {
-            return corrupt("Huffman: no code table loaded");
-        };
+        let multi = self.multi.as_deref().map_or(&[][..], |m| &m[..]);
         let sorted = &self.sorted[..];
         // a lookup reads MULTI_BITS bits and a code may be ml long; both must be loaded
         let need = ml.max(MULTI_BITS);
         let mut i = 0usize;
-        while i + 3 <= n && (pos >> 3) as usize + 8 <= nbytes {
+        while !multi.is_empty() && i + 3 <= n && (pos >> 3) as usize + 8 <= nbytes {
             let byte = (pos >> 3) as usize;
             let mut acc = u64::from_be_bytes(p[byte..byte + 8].try_into().unwrap()) << (pos & 7);
             let start = 64 - (pos & 7) as u32;
