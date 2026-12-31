@@ -534,6 +534,30 @@ fn decompress_payload<T: SzData>(conf: &mut Config, payload: &[u8]) -> Result<Ve
             "integers in data version {ver} can only be decompressed with SZ3 v{ver}"
         )));
     }
+    // The floats are read straight from the bytes: a second array of them would double the memory.
+    if conf.cmpr_algo == A::LOSSLESS && !conf.openmp {
+        check_data(conf, conf.num)?;
+        let bytes = lossless_bytes(payload, conf.num.checked_mul(T::FLOAT_SIZE))?;
+        let mut out = with_room(conf.num)?;
+        if T::FLOAT_SIZE == 4 {
+            out.extend(
+                bytes
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|c| T::from_f64_rounded(f32::read_le(c) as f64)),
+            );
+        } else {
+            out.extend(
+                bytes
+                    .as_chunks::<8>()
+                    .0
+                    .iter()
+                    .map(|c| T::from_f64_rounded(f64::read_le(c))),
+            );
+        }
+        return Ok(out);
+    }
     if T::FLOAT_SIZE == 4 {
         let mut v = zeros::<f32>(conf.num)?;
         decompress_impl(conf, payload, &mut v)?;

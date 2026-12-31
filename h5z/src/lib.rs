@@ -674,9 +674,11 @@ fn filter_impl(flags: c_uint, cd: &[c_uint], input: &[u8]) -> FResult<Option<Vec
     } else {
         let mut c = conf_from_cd(cd)?;
         // A dataset of 3.3.2 of a type it did not support, whose chunks are raw (see stored_raw).
-        // One that starts like a stream could not be read, and fails below.
+        // One that starts like a stream could not be read, and fails below. So does an optional filter:
+        // HDF5 then stores the chunk raw and marks it as such, which SZ3's filter can read too.
         let no_version = cd[0] & 0xff != 0;
-        if no_version && c.num == 0 && !input.starts_with(&SZ3_MAGIC_NUMBER.to_le_bytes()) {
+        let mandatory = flags & H5Z_FLAG_OPTIONAL == 0;
+        if mandatory && no_version && c.num == 0 && !input.starts_with(&SZ3_MAGIC_NUMBER.to_le_bytes()) {
             return Ok(None);
         }
         // As in SZ3's filter: HDF5 writes one chunk at a time, and files should not depend on the

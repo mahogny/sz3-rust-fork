@@ -89,15 +89,31 @@ def main():
     with h5py.File(old, "r") as f:
         check("raw-chunks-of-3.3.2-can-be-changed", ok and all(np.array_equal(f[k][...], v) for k in "ab"))
 
+    # an optional one: HDF5 has to mark the raw chunks, or SZ3's filter could not read them
+    # created without the plugin, so that the settings of 3.3.2 stay
+    make = """if 1:
+        import h5py, sys
+        with h5py.File(sys.argv[1], "a") as f:
+            plist = f["a"].id.get_create_plist()
+            cd = plist.get_filter(0)[2]
+            plist.remove_filter(32024)
+            plist.set_filter(32024, h5py.h5z.FLAG_OPTIONAL, cd)
+            h5py.h5d.create(f.id, b"o", f["a"].id.get_type(), f["a"].id.get_space(), dcpl=plist)
+        """
+    env = {k: x for k, x in os.environ.items() if k != "HDF5_PLUGIN_PATH"}
+    subprocess.run([sys.executable, "-c", make, old], env=env, check=True)
+    with h5py.File(old, "a") as f:
+        f["o"][...] = v
+    with h5py.File(old, "r") as f:
+        masks = [f["o"].id.get_chunk_info(i).filter_mask for i in range(f["o"].id.get_num_chunks())]
+        check("optional-filter-marks-raw-chunks", np.array_equal(f["o"][...], v) and set(masks) == {1}, f"masks {masks}")
+
     # the filter twice, the second without settings, as h5py makes it
     with h5py.File(os.path.join(tmp, "twice.h5"), "w") as f:
         v = field((40, 50), np.float32)
         a = f.create_dataset("a", data=v, chunks=(20, 50), compression=32024,
                              compression_opts=tuple(SZ3(absolute=1e-3).cd_values))
         f.create_dataset("b", data=v, dcpl=a.id.get_create_plist(), compression=32024)
-        f.flush()
-        f["b"].id.refresh()
-        check("filter-set-twice", np.abs(f["b"][...] - v).max() <= 1e-3 and f["b"].id.get_storage_size() < v.nbytes)
         # a mandatory one cannot be left out
         plist = a.id.get_create_plist()
         plist.set_filter(32024, h5py.h5z.FLAG_MANDATORY, ())
@@ -120,9 +136,14 @@ def main():
         f.create_dataset("e", data=v, chunks=(20, 50), compression=32024, shuffle=True,
                          compression_opts=tuple(SZ3("ALGO_LOSSLESS", absolute=1e-4).cd_values))
         f.create_dataset("g", data=v, chunks=(20, 50), compression=32024, fletcher32=True, compression_opts=opts)
-        check("lossless-with-shuffle", np.array_equal(f["e"][...], v))
         f.create_dataset("c", data=v, dcpl=a.id.get_create_plist())
-        check("creation-list-reused", np.abs(f["c"][...] - v).max() <= 1e-3)
+    # opened again: before, the values would come from HDF5's cache and not through the filter
+    with h5py.File(os.path.join(tmp, "twice.h5"), "r") as f:
+        def lossy(k):
+            return 0 < np.abs(f[k][...] - v).max() <= 1e-3 and f[k].id.get_storage_size() < v.nbytes
+        check("filter-set-twice", lossy("b"))
+        check("lossless-with-shuffle", np.array_equal(f["e"][...], v))
+        check("creation-list-reused", lossy("c"))
 
     # copying cached chunks, which once wrote outside of the filter's buffer; in a process that may crash
     r = subprocess.run([sys.executable, os.path.join(HERE, "copy_cached.py"), os.path.join(tmp, "copy.h5")],
