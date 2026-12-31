@@ -5,6 +5,8 @@ build-backend = "maturin"
 [project]
 name = "pysz"
 description = "SZ3 error-bounded lossy compression for NumPy arrays (Rust implementation)"
+readme = "README.md"
+license = { file = "LICENSE" }
 requires-python = ">=3.9"
 dependencies = ["numpy"]
 dynamic = ["version"]

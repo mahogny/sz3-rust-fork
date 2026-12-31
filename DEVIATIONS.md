@@ -2,7 +2,7 @@
 
 - Format: 1
 - Upstream: SZ3 3.4.0, commit 36430a96a491484f1774ec3e256d9573cc35e410
-- Audited: 2026-12-31, 7 rounds
+- Audited: 2026-12-31, 8 rounds
 - Not covered: none known
 
 Streams are byte-identical for the same input, settings and zstd version (1.5.7), except as listed here and for
@@ -116,11 +116,18 @@ symbols.
 
 Of repeated dimensions the last option counts. The original keeps the rest of a longer one before it, and fails.
 
-### SZ3-D013: The HDF5 filter cannot be set twice if the second is mandatory and has no settings
+### SZ3-D013: The HDF5 filter cannot be set twice in ways that lose data
 - Reason: safety
 - Output: content
-- Upstream: accepted; the second does nothing
-- Here: an error when creating the dataset. If the second is optional, HDF5 leaves it out of each chunk
+- Upstream: accepted; the second does nothing, even if it has another error bound
+- Here: an error when creating the dataset, if the second has other settings, or is mandatory and has none
 
-h5py sets the second, optional, for `dcpl=` of an SZ3 dataset with `compression=32024`. Such files of the original
-cannot be read, unless another filter is between the two: reading starts with the second, and looks like SZ3-B032.
+If the second is optional and has no settings, HDF5 leaves it out of each chunk. h5py makes such datasets for `dcpl=`
+of an SZ3 dataset with `compression=32024`. Those of the original cannot be read, unless a filter between the two
+changes the first bytes of the chunk: reading starts with the second, and looks like SZ3-B032.
+
+### SZ3-D014: The HDF5 filter refuses a shuffle filter before it
+- Reason: safety
+- Output: none
+- Upstream: accepted, with a warning in the documentation. `float` values are lost without an error
+- Here: an error when creating the dataset, except with ALGO_LOSSLESS or types of one byte

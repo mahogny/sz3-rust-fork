@@ -95,6 +95,19 @@ def main():
         except (ValueError, OSError, RuntimeError):
             refused = True
         check("mandatory-filter-set-twice-is-refused", refused and "d" not in f)
+        def refused(**kw):
+            try:
+                f.create_dataset("d", data=v, chunks=(20, 50), compression=32024, **kw)
+                return False
+            except (ValueError, OSError, RuntimeError):
+                return "d" not in f
+        opts = tuple(SZ3(absolute=1e-4).cd_values)
+        check("other-settings-refused", refused(dcpl=a.id.get_create_plist(), compression_opts=opts))
+        check("shuffle-before-sz3-refused", refused(shuffle=True, compression_opts=opts))
+        f.create_dataset("e", data=v, chunks=(20, 50), compression=32024, shuffle=True,
+                         compression_opts=tuple(SZ3("ALGO_LOSSLESS", absolute=1e-4).cd_values))
+        f.create_dataset("g", data=v, chunks=(20, 50), compression=32024, fletcher32=True, compression_opts=opts)
+        check("lossless-with-shuffle", np.array_equal(f["e"][...], v))
         f.create_dataset("c", data=v, dcpl=a.id.get_create_plist())
         check("creation-list-reused", np.abs(f["c"][...] - v).max() <= 1e-3)
 

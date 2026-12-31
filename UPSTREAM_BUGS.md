@@ -2,7 +2,7 @@
 
 - Format: 1
 - Upstream: SZ3 3.4.0, commit 36430a96a491484f1774ec3e256d9573cc35e410
-- Audited: 2026-12-31, 7 rounds
+- Audited: 2026-12-31, 8 rounds
 - Not covered: the ParaView reader, which is not ported, big-endian and 32-bit targets
 
 ### SZ3-B001: ALGO_LORENZO_REG writes streams that cannot be decompressed
@@ -635,3 +635,18 @@ Dimensions of 1 are dropped, and there is no case for the single one that is lef
 trajectory of one frame, prints `Compression ratio=inf` and exits with 0. Nothing was compressed.
 
 Suggested fix: refuse it.
+
+### SZ3-B036: pysz crashes when verifying None
+- Type: validation (CWE-476)
+- Effect: crash
+- Trigger: invalid-option
+- Severity: low
+- Security: no
+- Evidence: reproduced
+- Location: tools/pysz, sz.verify
+- Upstream: found in 36430a96a491; latest checked: 36430a96a491 (2026-12-31); reported: no
+- Port: fixed
+
+`sz.verify(None, None)` ends with a segmentation fault.
+
+Suggested fix: declare the arguments `not None`.

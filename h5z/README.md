@@ -33,5 +33,13 @@ When creating a dataset from the creation list of another (`dcpl=`), call `h5py.
 not load plugins for optional filters at that point, and keeps the settings of the other dataset: if its type
 differs, the data can be lost without an error (SZ3-B033).
 
+Also:
+
+- A shuffle filter before SZ3 would make it compress rearranged bytes as values. Such datasets are refused, unless
+  the algorithm is `ALGO_LOSSLESS`. Files that exist can be read.
+- A chunk that is written again is decompressed and compressed once more, and can then exceed the bound.
+- SZ3 has no checksum: add fletcher32 after it to detect damaged chunks.
+- `h5repack` exits with 0 and writes an uncompressed copy if it cannot load the filter.
+
 `tests/test_h5z.py` checks round trips, SZ3's 3.3.2 fixture, the stored cd_values, and, given C++
 SZ3's `sz3` binary, that C++ SZ3 decodes this filter's chunks and this filter reads C++ chunks.

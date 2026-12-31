@@ -2,6 +2,7 @@
 name = "sz3-capi"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.88"
 license-file = "../LICENSE"
 description = "C API of sz3-rust, compatible with SZ3's sz3c.h"
 

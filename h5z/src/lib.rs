@@ -25,6 +25,9 @@ pub type hsize_t = u64;
 type H5Z_filter_t = c_int;
 
 const H5Z_CLASS_T_VERS: c_int = 1;
+const H5Z_FILTER_SHUFFLE: H5Z_filter_t = 2;
+/// Registered with the HDF Group.
+const H5Z_FILTER_BITSHUFFLE: H5Z_filter_t = 32008;
 const H5Z_FLAG_OPTIONAL: c_uint = 1;
 const H5Z_FLAG_MANDATORY: c_uint = 0x0000;
 const H5Z_FLAG_REVERSE: c_uint = 0x0100;
@@ -89,22 +92,23 @@ unsafe extern "C" {
         fmt: *const c_char,
         ...
     ) -> herr_t;
-    static H5T_NATIVE_FLOAT_g: hid_t;
-    static H5T_NATIVE_DOUBLE_g: hid_t;
-    static H5T_NATIVE_INT8_g: hid_t;
-    static H5T_NATIVE_UINT8_g: hid_t;
-    static H5T_NATIVE_INT16_g: hid_t;
-    static H5T_NATIVE_UINT16_g: hid_t;
-    static H5T_NATIVE_INT32_g: hid_t;
-    static H5T_NATIVE_UINT32_g: hid_t;
-    static H5T_NATIVE_INT64_g: hid_t;
-    static H5T_NATIVE_UINT64_g: hid_t;
-    static H5E_ERR_CLS_g: hid_t;
-    static H5E_PLINE_g: hid_t;
-    static H5E_ARGS_g: hid_t;
-    static H5E_BADVALUE_g: hid_t;
-    static H5E_BADTYPE_g: hid_t;
-    static H5E_CALLBACK_g: hid_t;
+    // H5open writes these.
+    static mut H5T_NATIVE_FLOAT_g: hid_t;
+    static mut H5T_NATIVE_DOUBLE_g: hid_t;
+    static mut H5T_NATIVE_INT8_g: hid_t;
+    static mut H5T_NATIVE_UINT8_g: hid_t;
+    static mut H5T_NATIVE_INT16_g: hid_t;
+    static mut H5T_NATIVE_UINT16_g: hid_t;
+    static mut H5T_NATIVE_INT32_g: hid_t;
+    static mut H5T_NATIVE_UINT32_g: hid_t;
+    static mut H5T_NATIVE_INT64_g: hid_t;
+    static mut H5T_NATIVE_UINT64_g: hid_t;
+    static mut H5E_ERR_CLS_g: hid_t;
+    static mut H5E_PLINE_g: hid_t;
+    static mut H5E_ARGS_g: hid_t;
+    static mut H5E_BADVALUE_g: hid_t;
+    static mut H5E_BADTYPE_g: hid_t;
+    static mut H5E_CALLBACK_g: hid_t;
 }
 
 static NAME: &CStr =
@@ -191,7 +195,7 @@ fn conf_from_cd(cd: &[c_uint]) -> FResult<Config> {
     let mut conf = Config::default();
     let load = |b: &[u8], conf: &mut Config| {
         conf.load(&mut Reader::new(b))
-            .map_err(|e| (Kind::PlineValue, e.to_string()))
+            .map_err(|e| (Kind::PlineValue, format!("SZ3 HDF5 filter: {e}")))
     };
     // 3.3.2 stored no version, so its first byte is the Config's length, never 0.
     if bytes.first().copied().unwrap_or(0) != 0 {
@@ -211,16 +215,22 @@ fn conf_from_cd(cd: &[c_uint]) -> FResult<Config> {
     Ok(conf)
 }
 
-/// The flags and number of settings of each SZ3 filter in the list.
-fn filters_on_plist(plist: hid_t) -> Vec<(c_uint, usize)> {
+/// A filter in a creation property list.
+struct ListedFilter {
+    id: H5Z_filter_t,
+    flags: c_uint,
+    cd: Vec<c_uint>,
+}
+
+fn filters_on_plist(plist: hid_t) -> Vec<ListedFilter> {
     let mut found = Vec::new();
-    // SAFETY: plist is a property list id from HDF5; the out-pointers are valid locals.
+    // SAFETY: plist is a property list id from HDF5; the out-pointers are valid locals, and HDF5
+    // writes at most the nelmts values that cd holds.
     unsafe {
-        let n = H5Pget_nfilters(plist);
-        for i in 0..n.max(0) {
+        for i in 0..H5Pget_nfilters(plist).max(0) {
             let mut flags = 0;
-            let mut nelmts = 0usize;
-            let mut cd = [0 as c_uint; 1];
+            let mut cd = vec![0 as c_uint; 64];
+            let mut nelmts = cd.len();
             let id = H5Pget_filter2(
                 plist,
                 i as c_uint,
@@ -231,18 +241,65 @@ fn filters_on_plist(plist: hid_t) -> Vec<(c_uint, usize)> {
                 std::ptr::null_mut(),
                 std::ptr::null_mut(),
             );
-            if id == H5Z_FILTER_SZ3 {
-                found.push((flags, nelmts));
-            }
+            cd.truncate(nelmts);
+            found.push(ListedFilter { id, flags, cd });
         }
     }
     found
 }
 
+/// Whether the list carries the SZ3 filter.
+fn filter_on_plist(plist: hid_t) -> bool {
+    filters_on_plist(plist).iter().any(|f| f.id == H5Z_FILTER_SZ3)
+}
+
+/// Refuses filter lists that lose data without an error.
+fn check_filters(filters: &[ListedFilter], conf: &Config, type_size: usize) -> FResult<()> {
+    let first = filters
+        .iter()
+        .position(|f| f.id == H5Z_FILTER_SZ3)
+        .unwrap_or(filters.len());
+    let shuffled = filters[..first]
+        .iter()
+        .any(|f| [H5Z_FILTER_SHUFFLE, H5Z_FILTER_BITSHUFFLE].contains(&f.id));
+    if shuffled && type_size > 1 && conf.cmpr_algo != algo::LOSSLESS {
+        return fail(
+            Kind::PlineValue,
+            "a shuffle filter before SZ3 would destroy the values; create the dataset without it",
+        );
+    }
+    let settings = |c: &Config| {
+        let bounds = [
+            c.abs_error_bound,
+            c.rel_error_bound,
+            c.psnr_error_bound,
+            c.l2norm_error_bound,
+        ];
+        (c.cmpr_algo, c.error_bound_mode, bounds.map(f64::to_bits))
+    };
+    // HDF5 gives only the first its shape, and SZ3 compresses with that one.
+    for f in filters.iter().skip(first + 1).filter(|f| f.id == H5Z_FILTER_SZ3) {
+        if f.cd.is_empty() {
+            // It would store what the first compressed as it is, which reading cannot tell from a
+            // dataset created without the filter. If it is optional, HDF5 leaves it out.
+            if f.flags & H5Z_FLAG_OPTIONAL == 0 {
+                return fail(Kind::PlineValue, "the SZ3 filter is set twice");
+            }
+        } else if conf_from_cd(&f.cd).map_or(true, |c| settings(&c) != settings(conf)) {
+            return fail(
+                Kind::PlineValue,
+                "the SZ3 filter is set twice, with different settings, of which the first would be used",
+            );
+        }
+    }
+    Ok(())
+}
+
 /// Stores `conf` in the list's SZ3 filter, adding the filter when absent.
 fn set_conf_to_h5(plist: hid_t, conf: &Config) -> FResult<()> {
     let mut bytes = Vec::new();
-    conf.save(&mut bytes).map_err(|e| (Kind::PlineValue, e.to_string()))?;
+    conf.save(&mut bytes)
+        .map_err(|e| (Kind::PlineValue, format!("SZ3 HDF5 filter: {e}")))?;
     let mut cd = vec![version_int(SZ3_DATA_VER)];
     for c in bytes.chunks(4) {
         let mut w = [0u8; 4];
@@ -251,7 +308,7 @@ fn set_conf_to_h5(plist: hid_t, conf: &Config) -> FResult<()> {
     }
     // SAFETY: plist is a property list id from HDF5; cd outlives the calls.
     let ok = unsafe {
-        if !filters_on_plist(plist).is_empty() {
+        if filter_on_plist(plist) {
             // Keep the flags the filter was set with: H5Z_FLAG_OPTIONAL lets HDF5 store a chunk raw.
             let mut flags = H5Z_FLAG_MANDATORY;
             let mut none = 0usize;
@@ -280,7 +337,7 @@ fn set_conf_to_h5(plist: hid_t, conf: &Config) -> FResult<()> {
 /// The list's SZ3 `Config`; `None` when it does not carry the filter, `Some(default)` when the
 /// filter has no cd_values.
 fn conf_from_h5(plist: hid_t) -> FResult<Option<Config>> {
-    if filters_on_plist(plist).is_empty() {
+    if !filter_on_plist(plist) {
         return Ok(None);
     }
     let mut n = 0usize;
@@ -379,16 +436,6 @@ pub unsafe extern "C" fn H5Pset_sz3(
 }
 
 fn set_local_impl(dcpl: hid_t, type_id: hid_t, space: hid_t) -> FResult<()> {
-    // HDF5 gives only the first its settings. A later one without would store what the first
-    // compressed as it is, which reading cannot tell from a dataset created without the filter. If it
-    // is optional, HDF5 leaves it out where it fails.
-    let later = filters_on_plist(dcpl).into_iter().skip(1);
-    if later
-        .into_iter()
-        .any(|(flags, n)| n == 0 && flags & H5Z_FLAG_OPTIONAL == 0)
-    {
-        return fail(Kind::PlineValue, "the SZ3 filter is set twice");
-    }
     let mut conf = conf_from_h5(dcpl)?.unwrap_or_default();
     let mut dims = [0 as hsize_t; H5S_MAX_RANK];
     // SAFETY: space is a dataspace id; dims holds H5S_MAX_RANK entries.
@@ -420,9 +467,11 @@ fn set_local_impl(dcpl: hid_t, type_id: hid_t, space: hid_t) -> FResult<()> {
             "datatype must be the host's float, double, or 1, 2, 4 or 8-byte integer",
         );
     };
+    check_filters(&filters_on_plist(dcpl), &conf, type_size(data_type))?;
     conf.data_type = data_type;
     let d: Vec<usize> = dims[..nd as usize].iter().map(|&v| v as usize).collect();
-    conf.set_dims(&d).map_err(|e| (Kind::PlineValue, e.to_string()))?;
+    conf.set_dims(&d)
+        .map_err(|e| (Kind::PlineValue, format!("SZ3 HDF5 filter: {e}")))?;
     if conf.n > 4 {
         return fail(
             Kind::PlineValue,
@@ -464,7 +513,7 @@ fn malloc_copy(v: &[u8]) -> FResult<*mut c_void> {
     unsafe {
         let p = libc::malloc(v.len().max(1));
         if p.is_null() {
-            return fail(Kind::PlineCallback, "out of memory");
+            return fail(Kind::PlineCallback, "SZ3 HDF5 filter: out of memory");
         }
         std::ptr::copy_nonoverlapping(v.as_ptr(), p as *mut u8, v.len());
         Ok(p)
@@ -472,12 +521,12 @@ fn malloc_copy(v: &[u8]) -> FResult<*mut c_void> {
 }
 
 fn process<T: SzData>(conf: &mut Config, input: &[u8], decompress: bool) -> FResult<Vec<u8>> {
-    let err = |e: sz3::Error| (Kind::PlineCallback, e.to_string());
+    let err = |e: sz3::Error| (Kind::PlineCallback, format!("SZ3 HDF5 filter: {e}"));
     if decompress {
         let (_, v) = sz3::decompress::<T>(input).map_err(err)?;
         let mut out = Vec::new();
         out.try_reserve_exact(v.len() * T::SIZE)
-            .map_err(|_| (Kind::PlineCallback, "out of memory".to_string()))?;
+            .map_err(|_| (Kind::PlineCallback, "SZ3 HDF5 filter: out of memory".to_string()))?;
         for x in v {
             x.write_le(&mut out);
         }
@@ -486,7 +535,11 @@ fn process<T: SzData>(conf: &mut Config, input: &[u8], decompress: bool) -> FRes
         if input.len() != conf.num * T::SIZE {
             return fail(
                 Kind::PlineCallback,
-                "SZ3 HDF5 filter: a filter before SZ3 changed the chunk's size",
+                if conf.num == 0 {
+                    "SZ3 HDF5 filter: the dataset's filter settings hold no chunk shape"
+                } else {
+                    "SZ3 HDF5 filter: a filter before SZ3 changed the chunk's size"
+                },
             );
         }
         let copy;
@@ -543,10 +596,19 @@ fn type_size(data_type: u8) -> usize {
 
 /// Whether SZ3 3.3.2 stored this chunk raw: those of fewer than 20 elements, and all chunks of types
 /// it did not support, for which it left the count at 0.
-fn stored_raw(cd: &[c_uint], len: usize) -> bool {
+fn stored_raw(cd: &[c_uint], input: &[u8]) -> bool {
     let has_version = cd[0] & 0xff == 0;
-    // With a version, the chunk was copied to a newer dataset.
-    conf_from_cd(cd).is_ok_and(|c| c.num < 20 && (!has_version || c.num > 0 && len == c.num * type_size(c.data_type)))
+    // With a version, the chunk was copied to a newer dataset, or is a compressed one whose magic
+    // number is damaged.
+    let copied = |c: &Config| {
+        let mut r = Reader::new(input);
+        let damaged = r.skip(4).is_ok()
+            && r.u32()
+                .is_ok_and(|v| (version_int(SZ3_DATA_VER_OLDEST)..=version_int(SZ3_DATA_VER)).contains(&v))
+            && r.u64().is_ok_and(|size| size <= r.remaining() as u64);
+        c.num > 0 && input.len() == c.num * type_size(c.data_type) && !damaged
+    };
+    conf_from_cd(cd).is_ok_and(|c| c.num < 20 && (!has_version || copied(&c)))
 }
 
 fn filter_impl(flags: c_uint, cd: &[c_uint], input: &[u8]) -> FResult<Option<Vec<u8>>> {
@@ -571,7 +633,7 @@ fn filter_impl(flags: c_uint, cd: &[c_uint], input: &[u8]) -> FResult<Option<Vec
         };
         if magic != SZ3_MAGIC_NUMBER {
             // In a dataset of 3.3.2 the size is not checked: a filter before SZ3 may have changed it.
-            if stored_raw(cd, input.len()) {
+            if stored_raw(cd, input) {
                 return Ok(None);
             }
             return fail(
@@ -597,9 +659,10 @@ fn filter_impl(flags: c_uint, cd: &[c_uint], input: &[u8]) -> FResult<Option<Vec
             return fail(Kind::PlineCallback, "SZ3 HDF5 filter: chunk is truncated");
         }
         r.skip(size as usize)
-            .map_err(|e| (Kind::PlineCallback, e.to_string()))?;
+            .map_err(|e| (Kind::PlineCallback, format!("SZ3 HDF5 filter: {e}")))?;
         let mut c = Config::default();
-        c.load(&mut r).map_err(|e| (Kind::PlineCallback, e.to_string()))?;
+        c.load(&mut r)
+            .map_err(|e| (Kind::PlineCallback, format!("SZ3 HDF5 filter: {e}")))?;
         match_dataset(cd, &mut c)?;
         c
     } else {
@@ -787,6 +850,12 @@ mod tests {
         assert!(raw(&cd(0), 1000)); // a type it did not support
         assert!(!raw(&cd(20), 80));
         // 3.4.0 stores none
+        // a compressed chunk of the raw size whose magic number is damaged
+        let mut damaged = [0u8; 40];
+        damaged[4..8].copy_from_slice(&version_int(SZ3_DATA_VER).to_le_bytes());
+        damaged[8] = 10;
+        let newer = [vec![version_int(SZ3_DATA_VER)], cd(10)].concat();
+        assert!(filter_impl(H5Z_FLAG_REVERSE, &newer, &damaged).is_err());
         // copied to a newer dataset: only of the exact size
         let newer = [vec![version_int(SZ3_DATA_VER)], cd(10)].concat();
         assert!(raw(&newer, 40));
