@@ -152,28 +152,38 @@ impl Default for Config {
 }
 
 impl Config {
-    /// A configuration for data of the given shape, slowest dimension first.
-    pub fn new(dims: &[usize]) -> Self {
+    /// A configuration for data of the given shape, slowest dimension first. Fails as
+    /// [`Config::set_dims`] does.
+    pub fn new(dims: &[usize]) -> Result<Self> {
         let mut c = Config::default();
-        c.set_dims(dims);
-        c
+        c.set_dims(dims)?;
+        Ok(c)
     }
 
-    /// Sets the shape. Dimensions of size 1 are dropped; also resets `block_size` and `pred_dim`.
-    pub fn set_dims(&mut self, dims: &[usize]) -> usize {
+    /// Sets the shape and returns the element count. Dimensions of size 1 are dropped; also resets
+    /// `block_size` and `pred_dim`. Zero dimensions, and shapes whose element count overflows, are
+    /// errors and leave the configuration unchanged.
+    pub fn set_dims(&mut self, dims: &[usize]) -> Result<usize> {
+        if dims.contains(&0) {
+            return Err(Error::InvalidArgument("dimensions must be positive".into()));
+        }
+        let num = dims
+            .iter()
+            .try_fold(1usize, |n, &d| n.checked_mul(d))
+            .ok_or_else(|| Error::InvalidArgument("the element count overflows".into()))?;
         self.dims = dims.iter().copied().filter(|&d| d > 1).collect();
         if self.dims.is_empty() {
             self.dims = vec![1];
         }
         self.n = self.dims.len() as u8;
-        self.num = self.dims.iter().product();
+        self.num = num;
         self.pred_dim = self.n;
         self.block_size = match self.n {
             1 => 128,
             2 => 16,
             _ => 6,
         };
-        self.num
+        Ok(self.num)
     }
 
     /// Appends the binary form; returns its size.
@@ -451,7 +461,7 @@ mod tests {
 
     #[test]
     fn save_load_round_trip() {
-        let mut c = Config::new(&[100, 200, 300]);
+        let mut c = Config::new(&[100, 200, 300]).unwrap();
         c.error_bound_mode = eb::ABS_AND_REL;
         c.rel_error_bound = 1e-4;
         let mut buf = Vec::new();
@@ -464,7 +474,7 @@ mod tests {
 
     #[test]
     fn set_dims_drops_ones() {
-        let c = Config::new(&[1, 8, 1, 128]);
+        let c = Config::new(&[1, 8, 1, 128]).unwrap();
         assert_eq!(c.dims, vec![8, 128]);
         assert_eq!(c.n, 2);
         assert_eq!(c.block_size, 16);

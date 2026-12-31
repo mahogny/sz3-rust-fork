@@ -88,7 +88,7 @@ fn with_appended_fields(conf: &Config) -> Vec<u8> {
 // test_config.cpp: SZ3_Config.LoadSkipsFieldsAddedAtTheEnd
 #[test]
 fn config_load_skips_fields_added_at_the_end() {
-    let mut conf = Config::new(&[10, 20, 30]);
+    let mut conf = Config::new(&[10, 20, 30]).unwrap();
     conf.abs_error_bound = 1e-3;
     conf.openmp = true;
     let mut buf = with_appended_fields(&conf);
@@ -107,7 +107,7 @@ fn config_load_skips_fields_added_at_the_end() {
 // test_config.cpp: SZ3_Config.LoadRefusesASizeShorterThanItsFields
 #[test]
 fn config_load_refuses_a_size_shorter_than_its_fields() {
-    let conf = Config::new(&[10, 20, 30]);
+    let conf = Config::new(&[10, 20, 30]).unwrap();
     let mut buf = Vec::new();
     conf.save(&mut buf).unwrap();
     buf[0] = 4;
@@ -211,4 +211,77 @@ fn encoder_huffman() {
 #[test]
 fn encoder_bypass() {
     encoder_round_trip::<BypassEncoder>();
+}
+
+// test_config.cpp: SZ3_Config.ConstructorRejectsZeroDimensions
+#[test]
+fn config_constructor_rejects_zero_dimensions() {
+    for dims in [&[0, 17, 3][..], &[17, 0, 3], &[17, 3, 0], &[0]] {
+        assert!(matches!(Config::new(dims), Err(Error::InvalidArgument(_))), "{dims:?}");
+    }
+}
+
+// test_config.cpp: SZ3_Config.SetDimsRejectsZeroWithoutChangingTheConfig
+#[test]
+fn config_set_dims_rejects_bad_shapes_without_changing_the_config() {
+    let mut conf = Config::new(&[2, 17, 3]).unwrap();
+    let original = conf.clone();
+    // SZ3 lets the product in the last shape wrap
+    for dims in [&[0, 17, 3][..], &[17, 0, 3], &[17, 3, 0], &[0], &[usize::MAX, 2]] {
+        assert!(
+            matches!(conf.set_dims(dims), Err(Error::InvalidArgument(_))),
+            "{dims:?}"
+        );
+        assert_eq!(conf, original);
+    }
+}
+
+// test_config.cpp: SZ3_Config.SingletonDimensionsStillNormalize
+#[test]
+fn config_singleton_dimensions_still_normalize() {
+    let atom = Config::new(&[1, 1, 3]).unwrap();
+    assert_eq!((atom.dims, atom.num), (vec![3], 3));
+    let scalar = Config::new(&[1, 1, 1]).unwrap();
+    assert_eq!((scalar.dims, scalar.num), (vec![1], 1));
+}
+
+// The shape fields are public: values that disagree are errors, not panics.
+#[test]
+fn inconsistent_shapes_are_refused() {
+    let good = Config::new(&[4, 5]).unwrap();
+    let bad = [
+        Config::default(),
+        Config { n: 3, ..good.clone() },
+        Config {
+            num: 19,
+            ..good.clone()
+        },
+        Config {
+            dims: vec![0, 5],
+            num: 0,
+            ..good.clone()
+        },
+        Config {
+            dims: vec![usize::MAX, 5],
+            ..good
+        },
+    ];
+    for mut conf in bad {
+        for openmp in [false, true] {
+            conf.openmp = openmp;
+            assert!(
+                matches!(sz3::compress(&conf, &[1f32; 20]), Err(Error::InvalidArgument(_))),
+                "{conf:?}"
+            );
+        }
+    }
+}
+
+// A frame that holds more than its size header declares.
+#[test]
+fn lossless_zstd_refuses_a_frame_longer_than_declared() {
+    let mut z = Vec::new();
+    Zstd::default().compress(&[7u8; 1000], &mut z, usize::MAX).unwrap();
+    z[..8].copy_from_slice(&999u64.to_le_bytes());
+    assert!(matches!(Zstd::default().decompress(&z, 1000), Err(Error::Corrupt(_))));
 }

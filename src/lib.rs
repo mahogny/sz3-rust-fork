@@ -13,7 +13,7 @@
 //! use sz3::{Config, compress, decompress, config::eb};
 //!
 //! let data: Vec<f32> = (0..64 * 64).map(|i| ((i % 64) as f32 * 0.1).sin()).collect();
-//! let mut conf = Config::new(&[64, 64]);
+//! let mut conf = Config::new(&[64, 64]).unwrap();
 //! conf.error_bound_mode = eb::ABS;
 //! conf.abs_error_bound = 1e-3;
 //! let bytes = compress(&conf, &data).unwrap();

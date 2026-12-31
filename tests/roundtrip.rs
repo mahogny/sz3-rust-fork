@@ -34,7 +34,7 @@ fn check<T>(dims: &[usize], a: u8, data: &[T], bound: f64)
 where
     T: sz3::SzData + PartialEq,
 {
-    let mut conf = Config::new(dims);
+    let mut conf = Config::new(dims).unwrap();
     conf.cmpr_algo = a;
     conf.error_bound_mode = eb::ABS;
     conf.abs_error_bound = bound;
@@ -85,7 +85,7 @@ fn relative_and_combined_bounds() {
         (eb::ABS_AND_REL, 1e-4, 1e-6, 1e-6),
         (eb::ABS_OR_REL, 1e-4, 1e-6, 1e-4 * range),
     ] {
-        let mut conf = Config::new(&dims);
+        let mut conf = Config::new(&dims).unwrap();
         conf.error_bound_mode = mode;
         conf.rel_error_bound = rel;
         conf.abs_error_bound = abs;
@@ -110,7 +110,7 @@ fn special_values_round_trip() {
     d[30] = f32::NEG_INFINITY;
     d[40] = 1e30;
     for &a in &[algo::INTERP, algo::LORENZO_REG, algo::NOPRED] {
-        let mut conf = Config::new(&[2000]);
+        let mut conf = Config::new(&[2000]).unwrap();
         conf.cmpr_algo = a;
         conf.abs_error_bound = 1e-3;
         let (_, out) = decompress::<f32>(&compress(&conf, &d).unwrap()).unwrap();
@@ -129,10 +129,10 @@ fn special_values_round_trip() {
 #[test]
 fn constant_and_zero_bound_go_lossless() {
     let d = vec![3.5f32; 4096];
-    let conf = Config::new(&[64, 64]);
+    let conf = Config::new(&[64, 64]).unwrap();
     let bytes = compress(&conf, &d).unwrap();
     assert_eq!(decompress::<f32>(&bytes).unwrap().1, d);
-    let mut conf = Config::new(&[64, 64]);
+    let mut conf = Config::new(&[64, 64]).unwrap();
     conf.abs_error_bound = 0.0;
     let v: Vec<f32> = field(&[64, 64]).iter().map(|&x| x as f32).collect();
     let mut c2 = conf.clone();
@@ -147,7 +147,7 @@ fn damaged_streams_do_not_panic() {
     let dims = [30, 40];
     let d: Vec<f32> = field(&dims).iter().map(|&x| x as f32).collect();
     for &a in ALGOS {
-        let mut conf = Config::new(&dims);
+        let mut conf = Config::new(&dims).unwrap();
         conf.cmpr_algo = a;
         let bytes = compress(&conf, &d).unwrap();
         for cut in [0, 1, 15, 16, 17, bytes.len() / 2, bytes.len() - 1] {
@@ -171,7 +171,7 @@ fn openmp_layout_round_trips() {
     for dims in [&[5000usize][..], &[60, 70], &[17, 33, 40], &[3, 5]] {
         let d: Vec<f32> = field(dims).iter().map(|&x| x as f32).collect();
         for &a in ALGOS {
-            let mut conf = Config::new(dims);
+            let mut conf = Config::new(dims).unwrap();
             conf.cmpr_algo = a;
             conf.openmp = true;
             conf.error_bound_mode = eb::REL;
@@ -224,7 +224,7 @@ fn biomd_round_trips_within_bound() {
             vec![frames, atoms, 3]
         };
         for eb in [1e-3, 5e-5] {
-            let mut conf = Config::new(&dims);
+            let mut conf = Config::new(&dims).unwrap();
             conf.cmpr_algo = algo::BIOMD;
             conf.abs_error_bound = eb;
             let mut c = conf.clone();
@@ -244,7 +244,7 @@ fn biomd_fill_frames_and_nan_fallback() {
     let mut d = trajectory(frames, atoms);
     // two trailing frames of NaN fill
     d[2 * atoms * 3..].fill(f32::NAN);
-    let mut conf = Config::new(&[frames, atoms, 3]);
+    let mut conf = Config::new(&[frames, atoms, 3]).unwrap();
     conf.cmpr_algo = algo::BIOMD;
     let mut c = conf.clone();
     let (_, out) = decompress::<f32>(&compress_with(&mut c, &d).unwrap()).unwrap();
@@ -257,7 +257,7 @@ fn biomd_fill_frames_and_nan_fallback() {
     assert_eq!(c.cmpr_algo, algo::LOSSLESS);
     assert!(out.iter().zip(&d).all(|(a, b)| a.to_bits() == b.to_bits()));
     // a shape that is not coordinates is refused
-    let mut bad = Config::new(&[100, 4]);
+    let mut bad = Config::new(&[100, 4]).unwrap();
     bad.cmpr_algo = algo::BIOMD;
     assert!(compress(&bad, &vec![0f32; 400]).is_err());
 }

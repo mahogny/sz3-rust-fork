@@ -183,7 +183,10 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
             }
             b'i' => a.in_path = Some(next(&mut i, "-i")?),
             b'o' => a.dec_path = Some(next(&mut i, "-o")?),
-            b's' => a.cmp_path = Some(next(&mut i, "-s")?),
+            b's' => {
+                sz2mode = true;
+                a.cmp_path = Some(next(&mut i, "-s")?);
+            }
             b'c' => a.con_path = Some(next(&mut i, "-c")?),
             c @ b'1'..=b'4' => {
                 let n = (c - b'0') as usize;
@@ -193,7 +196,12 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
                 }
             }
             b'M' => {
-                a.eb_mode = Some(next(&mut i, "-M")?);
+                let mode = next(&mut i, "-M")?;
+                // match_enum keeps the default for an unknown name, which would take a typo as ABS.
+                if mode != "VR_REL" && !EB_MAP.iter().any(|(k, _)| k.eq_ignore_ascii_case(&mode)) {
+                    return Err(format!("unknown error bound mode: {mode}"));
+                }
+                a.eb_mode = Some(mode);
                 if let Some(p) = argv.get(i + 1).filter(|p| !p.starts_with('-')) {
                     a.eb = Some(p.clone());
                     i += 1;
@@ -333,7 +341,12 @@ fn run(argv: &[String]) -> Result<(), String> {
     let a = parse_args(argv)?;
     // -1 nx / -2 nx ny / ...: the fastest dimension comes first on the command line.
     let rev: Vec<usize> = a.dims.iter().rev().copied().collect();
-    let mut conf = Config::new(if rev.is_empty() { &[0] } else { &rev });
+    // Without dimensions only decompression runs, and it takes them from the stream.
+    let mut conf = if rev.is_empty() {
+        Config::default()
+    } else {
+        Config::new(&rev).map_err(|e| e.to_string())?
+    };
     if a.compression
         && let Some(p) = &a.con_path
     {

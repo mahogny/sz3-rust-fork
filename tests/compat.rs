@@ -76,12 +76,9 @@ fn recompressing_writes_this_version() {
 #[test]
 fn matches_sz3_format_digest() {
     let raw = data("testfloat_8_8_128.dat");
-    let v: Vec<f32> = raw
-        .chunks_exact(4)
-        .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
-        .collect();
+    let v: Vec<f32> = raw.as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect();
     // `sz3 -3 8 8 128` lists the fastest dimension first.
-    let mut conf = Config::new(&[128, 8, 8]);
+    let mut conf = Config::new(&[128, 8, 8]).unwrap();
     conf.abs_error_bound = 1e-3;
     let out = compress(&conf, &v).unwrap();
     let digest: String = Sha256::digest(&out).iter().map(|b| format!("{b:02x}")).collect();

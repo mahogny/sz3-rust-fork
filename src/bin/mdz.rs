@@ -33,7 +33,7 @@ fn run(args: &[String]) -> Result<(), String> {
         );
         p += 1;
     }
-    let mut conf = Config::new(&dims);
+    let mut conf = Config::new(&dims).map_err(|e| e.to_string())?;
     if conf.dims.len() != n {
         return Err("every dimension must be larger than 1".into());
     }
@@ -63,8 +63,10 @@ fn run(args: &[String]) -> Result<(), String> {
         return Err(format!("{}: fewer than {} floats", args[1], conf.num));
     }
     let input: Vec<f32> = bytes[..conf.num * 4]
-        .chunks_exact(4)
-        .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|c| f32::from_le_bytes(*c))
         .collect();
     let mut dec = vec![0f32; conf.num];
     let mut report = MdzReport::default();

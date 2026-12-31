@@ -38,7 +38,7 @@ use sz3::{Config, compress, decompress, config::{algo, eb}};
 
 let dims = [100, 500, 500];                  // slowest dimension first
 let data: Vec<f32> = load_field();
-let mut conf = Config::new(&dims);
+let mut conf = Config::new(&dims)?;
 conf.cmpr_algo = algo::INTERP_LORENZO;
 conf.error_bound_mode = eb::REL;
 conf.rel_error_bound = 1e-4;

@@ -409,7 +409,7 @@ fn set_local_impl(dcpl: hid_t, type_id: hid_t, space: hid_t) -> FResult<()> {
     };
     conf.data_type = data_type;
     let d: Vec<usize> = dims[..nd as usize].iter().map(|&v| v as usize).collect();
-    conf.set_dims(&d);
+    conf.set_dims(&d).map_err(|e| (Kind::PlineValue, e.to_string()))?;
     if conf.n > 4 {
         return fail(
             Kind::PlineValue,
@@ -610,7 +610,7 @@ mod tests {
 
     #[test]
     fn cd_values_layouts() {
-        let mut conf = Config::new(&[20, 30]);
+        let mut conf = Config::new(&[20, 30]).unwrap();
         conf.abs_error_bound = 0.25;
         conf.data_type = 1;
         let mut b = Vec::new();

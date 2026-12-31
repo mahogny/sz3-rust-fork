@@ -310,7 +310,7 @@ pub fn compress_interp_lorenzo<T: SzFloat, const N: usize>(
         conf.interp_alpha = 1.25;
         conf.interp_beta = 2.0;
         let mut test = conf.clone();
-        test.set_dims(&vec![sbs + 1; N]);
+        test.set_dims(&vec![sbs + 1; N])?;
         for op in [interp::LINEAR, interp::CUBIC] {
             test.interp_algo = op;
             let r = interp_test::<T, N>(&blocks, &test, cap_test)?;
@@ -340,7 +340,7 @@ pub fn compress_interp_lorenzo<T: SzFloat, const N: usize>(
     }
     if N == 1 && best_interp < 50.0 {
         lorenzo_conf.cmpr_algo = algo::LORENZO_REG;
-        lorenzo_conf.set_dims(&vec![sbs + 1; N]);
+        lorenzo_conf.set_dims(&vec![sbs + 1; N])?;
         lorenzo_conf.lorenzo = true;
         lorenzo_conf.lorenzo2 = true;
         lorenzo_conf.regression = false;
@@ -366,7 +366,7 @@ pub fn compress_interp_lorenzo<T: SzFloat, const N: usize>(
         }
         let _ = best_lorenzo;
         let dims = conf.dims.clone();
-        lorenzo_conf.set_dims(&dims);
+        lorenzo_conf.set_dims(&dims)?;
         *conf = lorenzo_conf;
         compress_lorenzo_reg::<T, N>(conf, data, out, cap)
     }

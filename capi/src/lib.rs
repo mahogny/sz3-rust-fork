@@ -87,9 +87,10 @@ pub unsafe extern "C" fn SZ_compress_args(
         } else if r5 == 0 {
             vec![r4, r3, r2, r1]
         } else {
-            vec![r5 * r4, r3, r2, r1]
+            let r = r5.checked_mul(r4).ok_or("the element count overflows")?;
+            vec![r, r3, r2, r1]
         };
-        let mut conf = Config::new(&dims);
+        let mut conf = Config::new(&dims).map_err(|e| e.to_string())?;
         conf.abs_error_bound = abs_err_bound;
         conf.rel_error_bound = rel_bound_ratio;
         conf.error_bound_mode = match err_bound_mode {
@@ -139,17 +140,12 @@ pub unsafe extern "C" fn SZ_decompress(
     r1: usize,
 ) -> *mut c_void {
     guard(std::ptr::null_mut(), || {
-        let n = if r2 == 0 {
-            r1
-        } else if r3 == 0 {
-            r1 * r2
-        } else if r4 == 0 {
-            r1 * r2 * r3
-        } else if r5 == 0 {
-            r1 * r2 * r3 * r4
-        } else {
-            r1 * r2 * r3 * r4 * r5
-        };
+        // r1 always counts; the others up to the first zero.
+        let n = [r2, r3, r4, r5]
+            .iter()
+            .take_while(|&&r| r != 0)
+            .try_fold(r1, |n, &r| n.checked_mul(r))
+            .ok_or("the element count overflows")?;
         if bytes.is_null() {
             return Err("null argument".into());
         }

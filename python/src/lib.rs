@@ -57,7 +57,9 @@ impl SzConfig {
     #[pyo3(name = "setDims", signature = (*args))]
     fn set_dims(&mut self, args: &Bound<'_, pyo3::types::PyTuple>) -> PyResult<()> {
         let d = dims_from(args)?;
-        self.conf.set_dims(&d);
+        self.conf
+            .set_dims(&d)
+            .map_err(|e| PyValueError::new_err(e.to_string()))?;
         Ok(())
     }
 
@@ -197,7 +199,9 @@ fn compress<'py>(
         if shape.is_empty() || shape.contains(&0) {
             return Err(PyValueError::new_err("data must have at least one element"));
         }
-        c.conf.set_dims(&shape);
+        c.conf
+            .set_dims(&shape)
+            .map_err(|e| PyValueError::new_err(e.to_string()))?;
     }
     let conf = config.borrow().conf.clone();
     let r = if let Some(r) = compress_as::<f32>(py, data, &conf)? {

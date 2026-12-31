@@ -10,8 +10,7 @@ pub fn data_range<T: SzFloat>(data: &[T]) -> T {
     // Eight independent lanes so the comparisons vectorize; max and min do not depend on the order.
     const L: usize = 8;
     let (mut max, mut min) = ([data[0]; L], [data[0]; L]);
-    let chunks = data[1..].chunks_exact(L);
-    let rest = chunks.remainder();
+    let (chunks, rest) = data[1..].as_chunks::<L>();
     for c in chunks {
         for k in 0..L {
             max[k] = if max[k] < c[k] { c[k] } else { max[k] };

@@ -42,6 +42,24 @@ macro_rules! with_n {
     };
 }
 
+/// The shape fields are public, so check that they agree before anything divides by or indexes
+/// with them.
+fn check_shape(conf: &Config) -> Result<()> {
+    if conf.dims.is_empty() {
+        return Err(Error::InvalidArgument("the configuration has no dimensions".into()));
+    }
+    if conf.dims.contains(&0) {
+        return Err(Error::InvalidArgument("dimensions must be positive".into()));
+    }
+    let num = conf.dims.iter().try_fold(1usize, |n, &d| n.checked_mul(d));
+    if conf.n as usize != conf.dims.len() || num != Some(conf.num) {
+        return Err(Error::InvalidArgument(
+            "the dimensions do not match their count or the element count; set them with set_dims".into(),
+        ));
+    }
+    Ok(())
+}
+
 fn to_bytes<F: Pod>(data: &[F]) -> Vec<u8> {
     let mut v = Vec::with_capacity(data.len() * F::SIZE);
     v.put_slice(data);
@@ -49,8 +67,10 @@ fn to_bytes<F: Pod>(data: &[F]) -> Vec<u8> {
 }
 
 /// Upper bound on the compressed size (`SZ_compress_size_bound`).
+///
+/// A configuration without dimensions cannot be compressed; its bound is that of no data.
 pub fn compress_size_bound<T: SzData>(conf: &Config) -> usize {
-    if conf.openmp {
+    if conf.openmp && check_shape(conf).is_ok() {
         4096 + size_bound_omp(conf, T::FLOAT_SIZE)
     } else {
         4096 + conf.size_est() + Zstd::compress_bound(conf.num * T::FLOAT_SIZE)
@@ -68,6 +88,8 @@ pub fn num_threads() -> usize {
 }
 
 /// The dimension the chunked layout splits, the chunk count, and (outer, extent, inner) sizes.
+///
+/// The shape must have passed [`check_shape`].
 fn omp_split(conf: &Config) -> (usize, usize, usize, usize) {
     let split = (conf.cmpr_algo == A::BIOMD && conf.n == 3) as usize;
     let ext = conf.dims[split];
@@ -99,9 +121,7 @@ pub fn compress_with<T: SzData>(conf: &mut Config, data: &[T]) -> Result<Vec<u8>
 /// [`compress_size_bound`] (`SZ_compress(conf, data, buf, capacity)`). The capacity steers the
 /// fallback to lossless compression, so passing what a C++ caller passes gives the same bytes.
 pub fn compress_with_capacity<T: SzData>(conf: &mut Config, data: &[T], capacity: usize) -> Result<Vec<u8>> {
-    if conf.n == 0 || conf.dims.is_empty() {
-        return Err(Error::InvalidArgument("the configuration has no dimensions".into()));
-    }
+    check_shape(conf)?;
     if data.len() < conf.num {
         return Err(Error::InvalidArgument(format!(
             "{} values given for {} elements",
@@ -172,7 +192,12 @@ pub fn compress_omp<F: SzFloat>(
     threads: usize,
 ) -> Result<usize> {
     let (split, outer, ext, inner) = omp_split(conf);
-    let nt = threads.max(1).min(ext);
+    // {1, 1, 3} drops to its xyz axis alone, which BioMD needs whole.
+    let nt = if conf.cmpr_algo == A::BIOMD && conf.n == 1 {
+        1
+    } else {
+        threads.max(1).min(ext)
+    };
     if conf.error_bound_mode != crate::config::eb::ABS {
         // Range from per-chunk extremes, as SZ3 computes it.
         let mut lo_v = Vec::with_capacity(nt);
@@ -206,7 +231,7 @@ pub fn compress_omp<F: SzFloat>(
                     let mut dims = base.dims.clone();
                     dims[split] = hi - lo;
                     let mut c = base.clone();
-                    c.set_dims(&dims);
+                    c.set_dims(&dims)?;
                     let cap = 8 + Zstd::compress_bound(c.num * F::SIZE);
                     let gathered;
                     let chunk: &[F] = if outer > 1 {

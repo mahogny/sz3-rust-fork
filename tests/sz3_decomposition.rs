@@ -48,7 +48,7 @@ fn check_integers<T: SzData>(input: &[T]) {
         .fold((f64::MAX, f64::MIN), |(a, b), x| (a.min(x.to_f64()), b.max(x.to_f64())));
     for a in [A::LORENZO_REG, A::INTERP_LORENZO, A::INTERP, A::NOPRED] {
         for (mode, e) in [(eb::ABS, 0.0), (eb::ABS, 1.0), (eb::ABS, 3.7), (eb::REL, 1e-2)] {
-            let mut conf = Config::new(&[input.len()]);
+            let mut conf = Config::new(&[input.len()]).unwrap();
             conf.cmpr_algo = a;
             conf.error_bound_mode = mode;
             conf.abs_error_bound = e;
@@ -80,7 +80,7 @@ fn integer_data_within_the_bound() {
 #[test]
 fn integer_data_eight_byte_values_past_2_to_53_are_refused() {
     let input = vec![1i64 << 53; 100];
-    let conf = Config::new(&[input.len()]);
+    let conf = Config::new(&[input.len()]).unwrap();
     assert!(matches!(compress(&conf, &input), Err(Error::InvalidArgument(_))));
 }
 
@@ -91,7 +91,7 @@ fn integer_data_eight_byte_values_past_2_to_53_are_refused() {
 // lattice: the values it decodes, compressed again, must decode to themselves.
 
 fn differing_values<T: SzFloat + SzData>(a: u8, interp_algo: u8, bound: f64) -> usize {
-    let mut conf = Config::new(if a == A::BIOMD { &[32, 341, 3] } else { &[32, 32, 32] });
+    let mut conf = Config::new(if a == A::BIOMD { &[32, 341, 3] } else { &[32, 32, 32] }).unwrap();
     conf.cmpr_algo = a;
     conf.interp_algo = interp_algo;
     conf.error_bound_mode = eb::ABS;
@@ -168,7 +168,7 @@ fn reconstruction_compress_leaves_the_input_as_it_was() {
             if a == A::BIOMD && *dims.last().unwrap() != 3 {
                 continue; // coordinates only
             }
-            let mut conf = Config::new(dims);
+            let mut conf = Config::new(dims).unwrap();
             conf.cmpr_algo = a;
             (conf.lorenzo, conf.lorenzo2, conf.regression) = (lorenzo, lorenzo2, regression);
             conf.error_bound_mode = eb::ABS;
@@ -193,7 +193,7 @@ fn reconstruction_compress_leaves_the_input_as_it_was() {
 fn bounds_that_are_not_positive_and_finite_go_lossless() {
     for a in [A::LORENZO_REG, A::INTERP_LORENZO, A::INTERP, A::NOPRED, A::BIOMD] {
         for bound in [0.0, -1e-3, f64::INFINITY, f64::NAN] {
-            let mut conf = Config::new(&[40, 30, 3]);
+            let mut conf = Config::new(&[40, 30, 3]).unwrap();
             conf.cmpr_algo = a;
             conf.error_bound_mode = eb::ABS;
             conf.abs_error_bound = bound;
@@ -227,7 +227,7 @@ fn ramp(count: usize) -> Vec<f32> {
 }
 
 fn abs_conf(dims: &[usize]) -> Config {
-    let mut conf = Config::new(dims);
+    let mut conf = Config::new(dims).unwrap();
     conf.error_bound_mode = eb::ABS;
     conf.abs_error_bound = 1e-3;
     conf
@@ -327,7 +327,7 @@ fn expect_save_stays_within_size_est<D: Decomposition<f32>>(d: &mut D, conf: &Co
 fn blockwise_size_est_bounds_save_at_small_block_sizes() {
     for block_size in [2, 3, 4, 6, 8, 128] {
         for bound in [1e-1, 1e-2, 1e-3, 1e-4] {
-            let mut conf = Config::new(&[16384]);
+            let mut conf = Config::new(&[16384]).unwrap();
             conf.error_bound_mode = eb::ABS;
             conf.abs_error_bound = bound;
             conf.block_size = block_size;
@@ -348,7 +348,7 @@ fn blockwise_size_est_bounds_save_at_small_block_sizes() {
 /// A block RegressionPredictor declines falls back to Lorenzo, which reads a neighbour outside the
 /// block.
 fn expect_regression_only_round_trip<const N: usize>(dims: &[usize]) {
-    let conf = Config::new(dims);
+    let conf = Config::new(dims).unwrap();
     let bound = 1e-3;
     let make = || {
         BlockwiseDecomposition::<f32, N, _, _>::new(
@@ -383,7 +383,7 @@ fn blockwise_regression_only_fallback() {
 #[test]
 fn biomd_size_est_bounds_save() {
     for bound in [1e-1, 1e-2, 1e-3, 1e-4] {
-        let mut conf = Config::new(&[5, 777, 3]);
+        let mut conf = Config::new(&[5, 777, 3]).unwrap();
         conf.error_bound_mode = eb::ABS;
         conf.abs_error_bound = bound;
         let mut d = BioMdDecomposition::<f32>::new(&conf).unwrap();

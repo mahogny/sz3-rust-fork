@@ -491,8 +491,8 @@ fn count_dense(bins: &[i32], off: u32, span: usize) -> Vec<u64> {
     let (f0, rest) = f4.split_at_mut(span);
     let (f1, rest) = rest.split_at_mut(span);
     let (f2, f3) = rest.split_at_mut(span);
-    let chunks = bins.chunks_exact(4);
-    for &b in chunks.remainder() {
+    let (chunks, rest) = bins.as_chunks::<4>();
+    for &b in rest {
         f0[(b as u32).wrapping_sub(off) as usize] += 1;
     }
     for c in chunks {
@@ -560,8 +560,8 @@ impl Encoder for HuffmanEncoder {
             return;
         }
         let (mut mn, mut mx) = ([bins[0]; 8], [bins[0]; 8]);
-        let chunks = bins.chunks_exact(8);
-        for &b in chunks.remainder() {
+        let (chunks, rest) = bins.as_chunks::<8>();
+        for &b in rest {
             mn[0] = mn[0].min(b);
             mx[0] = mx[0].max(b);
         }

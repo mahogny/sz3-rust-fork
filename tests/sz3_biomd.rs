@@ -37,7 +37,7 @@ fn make_trajectory(frames: usize, atoms: usize) -> Vec<f32> {
 /// Compresses and decompresses through the public API; returns the compressed bytes and the
 /// decompressed values.
 fn round_trip(bound: f64, dims: &[usize], input: &[f32]) -> sz3::Result<(Vec<u8>, Vec<f32>)> {
-    let mut conf = Config::new(dims);
+    let mut conf = Config::new(dims).unwrap();
     conf.cmpr_algo = A::BIOMD;
     conf.error_bound_mode = eb::ABS;
     conf.abs_error_bound = bound;
@@ -177,7 +177,7 @@ fn compression_is_deterministic() {
 fn removed_xtc_algorithm_is_refused() {
     let input = make_trajectory(2, 100);
     for bound in [1e-3, 0.0] {
-        let mut conf = Config::new(&[2, 100, 3]);
+        let mut conf = Config::new(&[2, 100, 3]).unwrap();
         conf.cmpr_algo = A::BIOMDXTC;
         conf.error_bound_mode = eb::ABS;
         conf.abs_error_bound = bound;
@@ -313,9 +313,9 @@ struct RoundTrip<T> {
 
 fn rt<T: SzData + Into<f64>>(x: &[T], frames: usize, atoms: usize, bound: f64) -> RoundTrip<T> {
     let mut conf = if frames == 1 {
-        Config::new(&[atoms, 3])
+        Config::new(&[atoms, 3]).unwrap()
     } else {
-        Config::new(&[frames, atoms, 3])
+        Config::new(&[frames, atoms, 3]).unwrap()
     };
     conf.cmpr_algo = A::BIOMD;
     conf.error_bound_mode = eb::ABS;
@@ -432,7 +432,7 @@ fn edge_cases_stay_within_bound() {
 
 /// Compresses `x` as ALGO_BIOMD with `dims`; returns the algorithm the stream holds and the values.
 fn compress_decompress<T: SzData>(x: &[T], dims: &[usize], bound: f64) -> sz3::Result<(u8, Vec<T>)> {
-    let mut conf = Config::new(dims);
+    let mut conf = Config::new(dims).unwrap();
     conf.cmpr_algo = A::BIOMD;
     conf.error_bound_mode = eb::ABS;
     conf.abs_error_bound = bound;
@@ -486,7 +486,7 @@ fn falls_back_on_what_it_does_not_code() {
     {
         let mut y = x.clone();
         y[100] = f32::INFINITY;
-        let mut conf = Config::new(&[n, 3]);
+        let mut conf = Config::new(&[n, 3]).unwrap();
         conf.cmpr_algo = A::BIOMD;
         conf.error_bound_mode = eb::REL;
         conf.rel_error_bound = 1e-4;
@@ -653,7 +653,7 @@ fn chunk_rewritten_across_the_span_stays_within_the_bound() {
 fn one_atom() {
     for frames in [1, 5] {
         let x: Vec<f32> = (0..frames * 3).map(|i| 1.0 + 0.01 * i as f32).collect();
-        let mut conf = Config::new(&[frames, 1, 3]);
+        let mut conf = Config::new(&[frames, 1, 3]).unwrap();
         conf.cmpr_algo = A::BIOMD;
         conf.error_bound_mode = eb::ABS;
         conf.abs_error_bound = 5e-4;
@@ -851,4 +851,31 @@ fn few_atoms_many_frames() {
     let r = rt(&x, frames, atoms, 5e-4);
     assert_eq!(r.algo, A::BIOMD);
     assert!(r.max_err <= 5e-4);
+}
+
+// test_biomd.cpp: SZ3_BioMD.SingleFloatAtomWithOpenMP, SingleDoubleAtomWithOpenMP
+#[test]
+fn single_atom_with_openmp() {
+    fn check<T: SzData + Into<f64>>(cast: fn(f64) -> T) {
+        let input: Vec<T> = [0.1, 0.2, 0.3].map(cast).to_vec();
+        let floats: Vec<f64> = input.iter().map(|x| x.to_f64()).collect();
+        let mut conf = Config::new(&[1, 1, 3]).unwrap();
+        conf.cmpr_algo = A::BIOMD;
+        conf.abs_error_bound = 5e-4;
+        conf.openmp = true;
+        for threads in [1, 2, 3, 4, 8] {
+            // the xyz axis stays in one chunk, whatever the thread count
+            let mut payload = Vec::new();
+            sz3::api::compress_omp(&mut conf.clone(), &floats, &mut payload, 1 << 16, threads).unwrap();
+            assert_eq!(payload[..4], 1i32.to_le_bytes(), "{threads} threads");
+        }
+        let (decoded, output) = sz3::decompress::<T>(&sz3::compress(&conf, &input).unwrap()).unwrap();
+        assert_eq!(decoded.num, 3);
+        for (&a, &b) in input.iter().zip(&output) {
+            let (a, b): (f64, f64) = (a.into(), b.into());
+            assert!((a - b).abs() <= conf.abs_error_bound);
+        }
+    }
+    check::<f32>(|v| v as f32);
+    check::<f64>(|v| v);
 }
