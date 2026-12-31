@@ -42,8 +42,8 @@ now stored losslessly may be coded. The original decompresses the streams the po
 - Port: fixed
 
 The sample used to choose a compressor starts at the middle of the batch and is always 10 frames long if the batch is
-longer than 10. With 11 to 18 frames and default options it runs past the end of the data. A bounds check in the same
-file is commented out.
+longer than 10. With 11 to 18 frames and default options it runs past the end of the data, and so it does with any
+batch size above 10 if fewer frames are left. A bounds check in the same file is commented out.
 
 Reproduction: `mdz short.f32 -2 15 300 -a 1e-3` with 15 x 300 floats, built with AddressSanitizer: heap-buffer-overflow,
 a read of 12000 bytes. Without it the choice of compressor depends on unrelated memory.
@@ -104,7 +104,7 @@ Suggested fix: refuse more bins than elements, more selections than blocks, and 
 - Port: fixed
 
 The block size is read from the stream's configuration and the iterator advances by it. With 0 it stays at the first
-block. Compressing with `BlockSize = 0` hangs too.
+block, with a single predictor. Compressing with ALGO_LORENZO_REG and `BlockSize = 0` hangs too.
 
 Suggested fix: refuse block sizes below 1.
 
@@ -160,8 +160,8 @@ Suggested fix: refuse a beta below 1 when alpha is at least 1.
 - Trigger: api
 - Severity: medium
 - Security: no
-- Evidence: read
-- Location: include/SZ3/encoder/HuffmanEncoder.hpp, encode
+- Evidence: sanitizer
+- Location: include/SZ3/encoder/HuffmanEncoder.hpp:133, encode
 - Upstream: found in 36430a96a491; latest checked: 36430a96a491 (2026-12-31); reported: no
 - Port: fixed
 
@@ -176,7 +176,7 @@ the total still matches: counted `0 0 1 3`, encoded `0 0 1 1 2`. SZ3 itself alwa
 - Severity: low
 - Security: no
 - Evidence: reproduced
-- Location: include/SZ3/decomposition/SZBioMDDecomposition.hpp
+- Location: include/SZ3/decomposition/SZBioMDDecomposition.hpp:388, get_sphere
 - Upstream: found in 36430a96a491; latest checked: 36430a96a491 (2026-12-31); reported: no
 - Port: fixed
 
@@ -195,8 +195,9 @@ decode to other values than with `-fwrapv`. The result has no meaning either way
 - Port: fixed
 
 `#pragma float_control(precise, on)` lets clang fuse multiplications and additions, even with `-ffp-contract=off`. On
-ARM, regression coefficients then differ in the last bits from those on x86-64 without FMA. All streams decompress
-within the bound everywhere, but the same input does not give the same bytes. Seen in 6 of 692 test cases.
+ARM, regression coefficients then differ in the last bits from those on x86-64 without FMA. All streams of 3.4.0
+decompress within the bound everywhere (for those of 3.3.2 see SZ3-B034), but the same input does not give the same
+bytes. Seen in 6 of 692 test cases.
 
 ### SZ3-B012: mdz sorts data that may hold NaN
 - Type: portability
@@ -592,3 +593,45 @@ The port does the same: the filter is given only `cd_values`, and cannot tell. L
 `h5py.h5z.filter_avail(32024)`.
 
 Suggested fix: document it; HDF5 would have to load the plugin or refuse.
+
+### SZ3-B034: Data of SZ3 3.3.2 from builds with fused multiply-adds decompresses far outside the error bound
+- Type: portability
+- Effect: wrong-result
+- Trigger: default
+- Severity: high
+- Security: no
+- Evidence: reproduced
+- Location: include/SZ3/quantizer/LinearQuantizer.hpp, recover; also the regression predictor and interpolators
+- Upstream: found in 36430a96a491; latest checked: 36430a96a491 (2026-12-31); reported: no
+- Port: partial
+
+Compilers may fuse `a * b + c` into one operation that rounds once: clang does by default on ARM, such as Apple Silicon,
+GCC and clang do with `-march=native` on x86. SZ3 3.3.2 did not prevent it, so its predictions differ slightly from
+those of other builds, and the differences add up. 3.4.0 never fuses. It reads its own data anywhere, but not that of
+such a 3.3.2. The commit that changed it (9d46d94) says so, but the program gives no error.
+
+Reproduction: 1000 x 1000 `float`, `300 + 20 sin(.01 x) + 10 cos(.013 y)` with noise of 0.01, compressed on an Apple
+Silicon Mac by 3.3.2 with default options, ABS 1e-4. 3.3.2 decompresses it within the bound, 3.4.0 with errors of 8.2
+times the bound. With ALGO_LORENZO_REG and 1e-3 they reach 1e13 times the bound. `double` data is hardly affected.
+
+The stream does not tell. The port reads such data correctly if told: `Config::fused`, or `SZ3_FUSED=1` in the
+environment, also for `sz3`, the HDF5 filter and Python. This matched 3.3.2 built with clang; GCC may fuse in another
+order, which was not tried.
+
+Suggested fix: offer such a setting, and warn when decompressing data of 3.3.2.
+
+### SZ3-B035: mdz reports success for data of one dimension without compressing it
+- Type: validation
+- Effect: false-success
+- Trigger: rare-valid-input
+- Severity: medium
+- Security: no
+- Evidence: reproduced
+- Location: tools/mdz/mdz.cpp, main
+- Upstream: found in 36430a96a491; latest checked: 36430a96a491 (2026-12-31); reported: no
+- Port: fixed
+
+Dimensions of 1 are dropped, and there is no case for the single one that is left. `mdz in.f32 -2 1 5000 -r 1e-3`, a
+trajectory of one frame, prints `Compression ratio=inf` and exits with 0. Nothing was compressed.
+
+Suggested fix: refuse it.

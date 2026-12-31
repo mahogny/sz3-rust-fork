@@ -117,6 +117,13 @@ pub struct Config {
     pub interp_anchor_stride: i32,
     pub interp_alpha: f64,
     pub interp_beta: f64,
+
+    /// For decompressing data of SZ3 3.3.2: whether the program that wrote it was compiled to fuse
+    /// multiplications and additions, which is the default on ARM, such as Apple Silicon, and happens on
+    /// x86 with `-march=native`. SZ3 does not store it, and with the wrong setting values of `float` data
+    /// can be far outside the error bound, without an error. Also on if the environment variable
+    /// `SZ3_FUSED` is 1. Not part of the stream.
+    pub fused: bool,
 }
 
 /// Strips what SZ3's INI reader does, which leaves other white space.
@@ -152,6 +159,7 @@ impl Default for Config {
             interp_anchor_stride: -1,
             interp_alpha: 1.25,
             interp_beta: 2.0,
+            fused: false,
         }
     }
 }
@@ -522,12 +530,12 @@ fn stod(s: &str) -> Option<f64> {
     (!nonzero || v.is_normal()).then_some(v)
 }
 
-/// `std::stoi`: the integer at the start of `s`, if it fits.
 /// Strips what C's `isspace` does.
 fn trim_c(s: &str) -> &str {
     s.trim_start_matches([' ', '\t', '\n', '\x0b', '\x0c', '\r'])
 }
 
+/// `std::stoi`: the integer at the start of `s`, if it fits.
 fn stoi(s: &str) -> Option<i32> {
     let s = trim_c(s);
     let sign = s.starts_with(['+', '-']) as usize;

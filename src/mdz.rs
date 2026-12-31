@@ -72,6 +72,11 @@ impl<T: SzFloat> ExaaltCompressor<T> {
         if conf.dims.len() != 2 {
             return Err(Error::InvalidArgument("timestep prediction requires 2d dataset".into()));
         }
+        if conf.dims[0].checked_mul(conf.dims[1]) != Some(conf.num) {
+            return Err(Error::InvalidArgument(
+                "the element count does not match the dimensions".into(),
+            ));
+        }
         Ok((conf.dims[0], conf.dims[1]))
     }
 

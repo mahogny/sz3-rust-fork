@@ -9,3 +9,6 @@ Test data from SZ3 (https://github.com/szcompressor/SZ3), under tests/data/SZ3-L
 `streams/3.3.2/regression_only_3d.sz`: the same settings for 14x13x20 floats, `500 + 20 sin(.3 i) cos(.2 j + .1 k)`
 plus noise. 3.3.2
 predicted some of them from memory before the data.
+
+`streams/3.3.2/fused_*.sz`: written by SZ3 3.3.2's `sz3` built with clang for ARM, which fuses multiplications and
+additions, from the 60x60 floats that `data_of_3_3_2_built_with_fused_multiply_adds` in `tests/hardening.rs` computes, ABS 1e-5.

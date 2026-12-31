@@ -48,12 +48,14 @@ impl ByteWriter for Vec<u8> {
 }
 
 /// Plain values with a fixed little-endian encoding.
-pub trait Pod: bytemuck::Zeroable + Copy + Default + Send + Sync + 'static {
+pub trait Pod: Copy + Default + Send + Sync + 'static {
     const SIZE: usize;
     fn write_le(self, out: &mut Vec<u8>);
     /// Writes into the first `SIZE` bytes of `out`.
     fn put_le(self, out: &mut [u8]);
     fn read_le(b: &[u8]) -> Self;
+    /// `n` zeros, or an error if there is no memory for them.
+    fn zeros(n: usize) -> Result<Vec<Self>>;
 }
 
 macro_rules! impl_pod {
@@ -71,6 +73,9 @@ macro_rules! impl_pod {
             #[inline]
             fn read_le(b: &[u8]) -> Self {
                 <$t>::from_le_bytes(b[..Self::SIZE].try_into().unwrap())
+            }
+            fn zeros(n: usize) -> Result<Vec<Self>> {
+                crate::error::zeros(n)
             }
         }
     )*};

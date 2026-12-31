@@ -26,6 +26,9 @@ f.create_dataset("x", data=a, chunks=True, compression=32024,
                  compression_opts=tuple(SZ3("ALGO_INTERP_LORENZO", absolute=1e-3).cd_values))
 ```
 
+If SZ3 3.3.2 wrote the file on ARM, such as an Apple Silicon Mac, or was built with `-march=native`, set `SZ3_FUSED=1` in
+the environment to read it. Without, `float` values can be far outside the error bound, and nothing tells (SZ3-B034).
+
 When creating a dataset from the creation list of another (`dcpl=`), call `h5py.h5z.filter_avail(32024)` first. HDF5 does
 not load plugins for optional filters at that point, and keeps the settings of the other dataset: if its type
 differs, the data can be lost without an error (SZ3-B033).

@@ -17,7 +17,7 @@ use crate::encoder::{HuffmanEncoder, HuffmanEncoderV1};
 use crate::error::{Error, Result, corrupt, with_room, zeros};
 use crate::lossless::{Lossless, Zstd};
 use crate::stats::cal_abs_error_bound;
-use crate::types::{SzData, SzFloat};
+use crate::types::{Fused, SzData, SzFloat};
 
 macro_rules! with_n {
     ($n:expr, $N:ident => $body:expr) => {
@@ -139,10 +139,10 @@ fn omp_split(conf: &Config) -> (usize, usize, usize, usize) {
 fn size_bound_omp(conf: &Config, float_size: usize) -> usize {
     let (_, _, ext, _) = omp_split(conf);
     let nt = num_threads().min(ext);
-    let chunk = ext.div_ceil(nt) * (conf.num / ext);
+    let chunk = ext.div_ceil(nt).saturating_mul(conf.num / ext);
     Zstd::compress_bound(chunk.saturating_mul(float_size))
         .saturating_mul(nt)
-        .saturating_add(4 + nt * conf.size_est() + 2 * nt * 8)
+        .saturating_add(nt.saturating_mul(conf.size_est() + 16).saturating_add(4))
 }
 
 /// Compresses `data` (at least `conf.num` values, slowest dimension first) into an SZ3 stream.
@@ -485,11 +485,19 @@ fn decompress_payload<T: SzData>(conf: &mut Config, payload: &[u8]) -> Result<Ve
     if T::IS_FLOAT {
         return if T::FLOAT_SIZE == 4 {
             let mut v = zeros::<f32>(conf.num)?;
-            decompress_impl(conf, payload, &mut v)?;
+            if fused(conf) {
+                decompress_as(conf, payload, &mut v, |x: Fused<f32>| x.0)?;
+            } else {
+                decompress_impl(conf, payload, &mut v)?;
+            }
             Ok(T::from_f32_vec(v).unwrap())
         } else {
             let mut v = zeros::<f64>(conf.num)?;
-            decompress_impl(conf, payload, &mut v)?;
+            if fused(conf) {
+                decompress_as(conf, payload, &mut v, |x: Fused<f64>| x.0)?;
+            } else {
+                decompress_impl(conf, payload, &mut v)?;
+            }
             Ok(T::from_f64_vec(v).unwrap())
         };
     }
@@ -516,6 +524,21 @@ fn decompress_payload<T: SzData>(conf: &mut Config, payload: &[u8]) -> Result<Ve
         out.extend(v.into_iter().map(T::from_f64_rounded));
         Ok(out)
     }
+}
+
+/// Whether to decompress as a program that fuses multiply-adds; see [`Config::fused`].
+fn fused(conf: &Config) -> bool {
+    conf.sz3_data_ver < version_int("3.4.0") && (conf.fused || std::env::var_os("SZ3_FUSED").is_some_and(|v| v == "1"))
+}
+
+/// [`decompress_impl`] into other floats, one for one.
+fn decompress_as<F: SzFloat, T>(conf: &Config, payload: &[u8], out: &mut [T], from: impl Fn(F) -> T) -> Result<()> {
+    let mut v = F::zeros(conf.num)?;
+    decompress_impl(conf, payload, &mut v)?;
+    for (o, x) in out.iter_mut().zip(v) {
+        *o = from(x);
+    }
+    Ok(())
 }
 
 fn decompress_impl<F: SzFloat>(conf: &Config, payload: &[u8], out: &mut [F]) -> Result<()> {
@@ -609,7 +632,7 @@ fn decompress_omp<F: SzFloat>(conf: &Config, cmp: &[u8], out: &mut [F]) -> Resul
     // Without an outer dimension the chunks lie one after the other in the output.
     let mut gathered = Vec::new();
     let mut rest = if outer > 1 {
-        gathered = zeros::<F>(conf.num)?;
+        gathered = F::zeros(conf.num)?;
         &mut gathered[..]
     } else {
         &mut out[..conf.num]

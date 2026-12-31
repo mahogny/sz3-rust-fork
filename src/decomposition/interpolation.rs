@@ -21,23 +21,23 @@ fn interp_linear<T: SzFloat>(a: T, b: T) -> T {
 }
 #[inline(always)]
 fn interp_linear1<T: SzFloat>(a: T, b: T) -> T {
-    T::from_f64(-0.5 * a.to_f64() + 1.5 * b.to_f64())
+    T::from_f64(T::mul_plus_f64(-0.5, a.to_f64(), 1.5 * b.to_f64()))
 }
 #[inline(always)]
 fn interp_quad_1<T: SzFloat>(a: T, b: T, c: T) -> T {
-    (T::c(3) * a + T::c(6) * b - c) / T::c(8)
+    (T::c(3).mul_plus(a, T::c(6) * b) - c) / T::c(8)
 }
 #[inline(always)]
 fn interp_quad_2<T: SzFloat>(a: T, b: T, c: T) -> T {
-    (-a + T::c(6) * b + T::c(3) * c) / T::c(8)
+    T::c(3).mul_plus(c, T::c(6).mul_plus(b, -a)) / T::c(8)
 }
 #[inline(always)]
 fn interp_quad_3<T: SzFloat>(a: T, b: T, c: T) -> T {
-    (T::c(3) * a - T::c(10) * b + T::c(15) * c) / T::c(8)
+    T::c(15).mul_plus(c, T::c(3).mul_plus(a, -(T::c(10) * b))) / T::c(8)
 }
 #[inline(always)]
 fn interp_cubic<T: SzFloat>(a: T, b: T, c: T, d: T) -> T {
-    (-a + T::c(9) * b + T::c(9) * c - d) / T::c(16)
+    (T::c(9).mul_plus(c, T::c(9).mul_plus(b, -a)) - d) / T::c(16)
 }
 
 /// The grid geometry an interpolation pass walks.

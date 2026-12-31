@@ -559,3 +559,54 @@ fn levels_beyond_the_largest_int_do_not_overflow() {
             .is_err()
     );
 }
+
+#[test]
+fn data_of_3_3_2_built_with_fused_multiply_adds() {
+    let streams: [&[u8]; 2] = [
+        include_bytes!("data/streams/3.3.2/fused_interp.sz"),
+        include_bytes!("data/streams/3.3.2/fused_lorenzo_reg.sz"),
+    ];
+    let original: Vec<f32> = (0..3600)
+        .map(|k| {
+            let (i, j) = ((k / 60) as f64, (k % 60) as f64);
+            let noise = (k * 7919 % 101) as f64 * 1e-4;
+            (300.0 + 20.0 * (j * 0.05).sin() + 10.0 * (i * 0.063).cos() + noise) as f32
+        })
+        .collect();
+    let error = |out: &[f32]| original.iter().zip(out).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+    for z in streams {
+        let mut conf = sz3::Config {
+            fused: true,
+            ..Default::default()
+        };
+        assert!(error(&sz3::decompress_with::<f32>(&mut conf, z).unwrap()) <= 1e-5);
+        assert!(conf.fused);
+        assert!(error(&decompress::<f32>(z).unwrap().1) > 2e-5);
+    }
+}
+
+#[test]
+fn sizes_of_absurd_shapes_saturate() {
+    let mut conf = sz3::Config::new(&[1 << 61]).unwrap();
+    conf.openmp = true;
+    assert!(sz3::compress_size_bound::<f64>(&conf) > 1 << 61);
+}
+
+#[test]
+fn exaalt_checks_the_element_count() {
+    let mut conf = sz3::Config::new(&[30, 300]).unwrap();
+    conf.num = 1000;
+    let mut c = sz3::mdz::ExaaltCompressor::<f32>::new(sz3::quantizer::LinearQuantizer::new(1e-3, 32768), 1);
+    assert!(c.compress(&conf, &mut [0.0; 9000], &mut Vec::new(), 1 << 20).is_err());
+}
+
+#[test]
+fn a_negative_bound_stores_values_as_they_are() {
+    use sz3::quantizer::{LinearQuantizer, Quantizer};
+    let mut q = LinearQuantizer::<f32>::new(-1.0, 32768);
+    for v in [3e38f32, -3e38, 1.0, -5.5] {
+        let mut x = v;
+        assert_eq!(q.quantize_and_overwrite(&mut x, 0.0), 0);
+        assert_eq!(x, v);
+    }
+}

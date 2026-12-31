@@ -161,9 +161,12 @@ impl<T: SzFloat, const N: usize, E: Encoder + Default> Predictor<T, N> for Regre
 /// `c[0] i0 + c[1] i1 + ... + c[N]`, in `T`, in SZ3's order.
 #[inline(always)]
 pub fn regression_predict<T: SzFloat, const N: usize>(c: &[T; 5], idx: &[usize; N]) -> T {
-    let mut p = c[0] * T::from_usize(idx[0]);
-    for i in 1..N {
-        p = p + c[i] * T::from_usize(idx[i]);
+    if N == 1 {
+        return c[0].mul_plus(T::from_usize(idx[0]), c[1]);
+    }
+    let mut p = c[0].mul_plus(T::from_usize(idx[0]), c[1] * T::from_usize(idx[1]));
+    for i in 2..N {
+        p = c[i].mul_plus(T::from_usize(idx[i]), p);
     }
     p + c[N]
 }

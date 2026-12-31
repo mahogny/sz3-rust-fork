@@ -42,8 +42,8 @@ impl LinearKernel {
     #[inline(always)]
     pub fn recover_pred<T: SzFloat>(&self, pred: T, bin: i32) -> T {
         // In C++: pred + 2 * int64(bin - radius) * double(eb), in double, rounded to T.
-        let delta = (2 * (bin as i64 - self.radius as i64)) as f64 * self.error_bound;
-        T::from_f64(pred.to_f64() + delta)
+        let steps = (2 * (bin as i64 - self.radius as i64)) as f64;
+        T::from_f64(T::mul_plus_f64(steps, self.error_bound, pred.to_f64()))
     }
 
     /// Quantizes `data - pred`; `data` becomes the reconstructed value, or is stored in `unpred`
@@ -54,11 +54,12 @@ impl LinearKernel {
         // NaN fails the comparison and infinities exceed it: both are stored losslessly.
         let scaled = diff.abs().to_f64() * self.error_bound_reciprocal;
         if scaled < (self.radius as i64 * 2 - 1) as f64 {
+            // Wraps only for a negative bound or radius, whose bins the comparison below rejects.
             let half = ((scaled as i64 + 1) >> 1) as i32;
             let bin = if diff < T::ZERO {
-                self.radius - half
+                self.radius.wrapping_sub(half)
             } else {
-                self.radius + half
+                self.radius.wrapping_add(half)
             };
             let dec = self.recover_pred(pred, bin);
             if (dec.to_f64() - data.to_f64()).abs() <= self.error_bound {

@@ -4,6 +4,7 @@ use std::fmt::{Debug, Display};
 use std::ops::{Add, Div, Mul, Neg, Sub};
 
 use crate::bytes::Pod;
+use crate::error::{Result, with_room};
 
 /// Floating-point element types the prediction pipeline works on (`f32`, `f64`).
 ///
@@ -42,7 +43,124 @@ pub trait SzFloat:
     /// The raw bits, zero-extended.
     fn bits(self) -> u64;
     fn from_bits_u64(b: u64) -> Self;
+    /// `self * b + c`. Where SZ3 rounds the product of a prediction before adding, all code uses this,
+    /// which [`Fused`] does without.
+    #[inline(always)]
+    fn mul_plus(self, b: Self, c: Self) -> Self {
+        self * b + c
+    }
+    /// The same in double precision.
+    #[inline(always)]
+    fn mul_plus_f64(a: f64, b: f64, c: f64) -> f64 {
+        a * b + c
+    }
 }
+
+/// A float whose predictions are computed with fused multiply-adds, as in SZ3 3.3.2 when built for ARM
+/// or with `-march=native`. See [`crate::Config::fused`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
+pub struct Fused<T>(pub T);
+
+macro_rules! impl_fused {
+    ($t:ty) => {
+        impl Display for Fused<$t> {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                Display::fmt(&self.0, f)
+            }
+        }
+        impl_fused!($t, Add add, Sub sub, Mul mul, Div div);
+        impl Neg for Fused<$t> {
+            type Output = Self;
+            #[inline(always)]
+            fn neg(self) -> Self {
+                Fused(-self.0)
+            }
+        }
+        impl Pod for Fused<$t> {
+            const SIZE: usize = <$t as Pod>::SIZE;
+            #[inline]
+            fn write_le(self, out: &mut Vec<u8>) {
+                self.0.write_le(out)
+            }
+            #[inline]
+            fn put_le(self, out: &mut [u8]) {
+                self.0.put_le(out)
+            }
+            #[inline]
+            fn read_le(b: &[u8]) -> Self {
+                Fused(<$t>::read_le(b))
+            }
+            fn zeros(n: usize) -> Result<Vec<Self>> {
+                let mut v = with_room(n)?;
+                v.resize(n, Fused(0.0));
+                Ok(v)
+            }
+        }
+        impl SzFloat for Fused<$t> {
+            const ZERO: Self = Fused(0.0);
+            const DATA_TYPE: u8 = <$t as SzFloat>::DATA_TYPE;
+            const DIGITS: i32 = <$t as SzFloat>::DIGITS;
+            const MAX_F64: f64 = <$t as SzFloat>::MAX_F64;
+            const DENORM_MIN_F64: f64 = <$t as SzFloat>::DENORM_MIN_F64;
+            const INF_BITS: u64 = <$t as SzFloat>::INF_BITS;
+            #[inline(always)]
+            fn to_f64(self) -> f64 {
+                SzFloat::to_f64(self.0)
+            }
+            #[inline(always)]
+            fn from_f64(v: f64) -> Self {
+                Fused(SzFloat::from_f64(v))
+            }
+            #[inline(always)]
+            fn from_usize(v: usize) -> Self {
+                Fused(SzFloat::from_usize(v))
+            }
+            #[inline(always)]
+            fn c(v: i32) -> Self {
+                Fused(SzFloat::c(v))
+            }
+            #[inline(always)]
+            fn abs(self) -> Self {
+                Fused(self.0.abs())
+            }
+            #[inline(always)]
+            fn round(self) -> Self {
+                Fused(self.0.round())
+            }
+            #[inline(always)]
+            fn is_finite(self) -> bool {
+                self.0.is_finite()
+            }
+            #[inline(always)]
+            fn bits(self) -> u64 {
+                SzFloat::bits(self.0)
+            }
+            #[inline(always)]
+            fn from_bits_u64(b: u64) -> Self {
+                Fused(SzFloat::from_bits_u64(b))
+            }
+            #[inline(always)]
+            fn mul_plus(self, b: Self, c: Self) -> Self {
+                Fused(self.0.mul_add(b.0, c.0))
+            }
+            #[inline(always)]
+            fn mul_plus_f64(a: f64, b: f64, c: f64) -> f64 {
+                a.mul_add(b, c)
+            }
+        }
+    };
+    ($t:ty, $($op:ident $f:ident),*) => {$(
+        impl $op for Fused<$t> {
+            type Output = Self;
+            #[inline(always)]
+            fn $f(self, b: Self) -> Self {
+                Fused($op::$f(self.0, b.0))
+            }
+        }
+    )*};
+}
+impl_fused!(f32);
+impl_fused!(f64);
 
 impl SzFloat for f32 {
     const ZERO: Self = 0.0;

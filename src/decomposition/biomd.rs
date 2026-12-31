@@ -774,7 +774,6 @@ impl<T: SzFloat> BioMdDecomposition<T> {
         })
     }
 
-    /// [`Decomposition::compress`], which here only reads its input.
     fn check_shape(&self, conf: &Config) -> Result<()> {
         if self.frames * self.atoms * 3 != conf.num {
             return Err(Error::InvalidArgument("BioMD: made for data of another shape".into()));
@@ -782,6 +781,7 @@ impl<T: SzFloat> BioMdDecomposition<T> {
         Ok(())
     }
 
+    /// [`Decomposition::compress`], which here only reads its input.
     pub fn compress_ref(&mut self, data: &[T]) -> Result<Vec<i32>> {
         let fv = self.atoms * 3;
         self.find_fill_frames(data);
