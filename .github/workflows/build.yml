@@ -1,0 +1,20 @@
+# Compiles on every platform; the tests are run by hand.
+name: build
+on: push
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo build --locked --all-targets -p sz3 -p sz3-capi
+      # The HDF5 plugin is for Linux and macOS.
+      - if: runner.os != 'Windows'
+        run: cargo build --locked -p sz3-h5z
+      - run: cargo build --locked --manifest-path python/Cargo.toml --target-dir target/python
+        if: runner.os == 'Linux'

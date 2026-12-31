@@ -1,6 +1,7 @@
 """Behaviour of the Rust bindings beyond pysz's own tests."""
 
 import numpy as np
+import pysz
 import pytest
 
 from pysz import sz, szAlgorithm, szConfig
@@ -31,3 +32,30 @@ def test_shapes_that_cannot_be_stored():
     conf.cmprAlgo = szAlgorithm.LOSSLESS
     with pytest.raises(ValueError):
         sz.compress(np.zeros((2, 3, 4, 5, 6), "f4"), conf)
+
+
+def test_module_layout():
+    from pysz.sz import sz as cls
+    from pysz.sz import szConfig as conf_cls
+
+    assert cls is pysz.sz and conf_cls is szConfig
+
+
+def test_config_used_as_in_pysz(tmp_path):
+    class Mine(szConfig):
+        pass
+
+    conf = Mine(3, 4)
+    conf.setDims(conf.num_elements // k for k in (2, 3))
+    assert conf.dims == (6, 4)
+    for value in (300, -1):
+        with pytest.raises(OverflowError):
+            conf.errorBoundMode = value
+    with pytest.raises(TypeError):
+        conf.errorBoundMode = "ABS"
+    ini = tmp_path / "c.ini"
+    ini.write_text("[GlobalSettings]\nAbsErrorBound = x\n")
+    with pytest.raises(ValueError):
+        conf.loadcfg(str(ini))
+    with pytest.raises(RuntimeError):
+        conf.loadcfg(str(tmp_path / "missing.ini"))

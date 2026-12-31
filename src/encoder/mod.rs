@@ -143,9 +143,47 @@ impl<'a> BinStream<'a> {
         }
     }
 
+    /// The next `n` bins.
+    #[inline]
+    pub fn take(&mut self, n: usize) -> Result<&[i32]> {
+        if self.buf.len() - self.at < n {
+            self.gather(n)?;
+        }
+        let start = self.at;
+        self.at += n;
+        Ok(&self.buf[start..start + n])
+    }
+
+    /// Decodes until `n` bins are at hand, keeping those not yet consumed.
+    #[cold]
+    #[inline(never)]
+    fn gather(&mut self, n: usize) -> Result<()> {
+        if let Some(e) = &self.err {
+            return Err(e.clone());
+        }
+        self.buf.drain(..self.at);
+        self.at = 0;
+        let left = self.total - self.decoded;
+        let missing = n - self.buf.len();
+        let Some(fill) = self.fill.as_mut().filter(|_| missing <= left) else {
+            return corrupt("fewer bins than the decomposition consumes");
+        };
+        let more = missing.max(CHUNK).min(left);
+        let have = self.buf.len();
+        self.buf.try_reserve(more).map_err(|_| Error::OutOfMemory(more))?;
+        self.buf.resize(have + more, 0);
+        if let Err(e) = fill(&mut self.buf[have..]) {
+            self.err = Some(e.clone());
+            self.buf.clear();
+            return Err(e);
+        }
+        self.decoded += more;
+        Ok(())
+    }
+
     /// All bins not yet consumed.
     pub fn take_all(&mut self) -> Result<Vec<i32>> {
-        if self.at == 0 && self.decoded == self.total {
+        if self.at == 0 && self.decoded == self.total && self.err.is_none() {
             return Ok(std::mem::take(&mut self.buf));
         }
         let mut v = with_room(self.rest().len() + self.total - self.decoded)?;

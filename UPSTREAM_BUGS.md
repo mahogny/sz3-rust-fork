@@ -2,8 +2,8 @@
 
 - Format: 1
 - Upstream: SZ3 3.4.0, commit 36430a96a491484f1774ec3e256d9573cc35e410
-- Audited: 2026-12-31, 1 rounds
-- Not covered: the ParaView reader, which is not ported, big-endian and 32-bit targets, data version 3.3.2 streams under mutation
+- Audited: 2026-12-31, 2 rounds
+- Not covered: the ParaView reader, which is not ported, big-endian and 32-bit targets
 
 ### SZ3-B001: ALGO_LORENZO_REG writes streams that cannot be decompressed
 - Type: logic
@@ -22,8 +22,9 @@ selection for every block and runs out. The same happens when all predictors dec
 
 Reproduction: any block one value thick (regression declines it) with an infinity, or finite values whose difference
 overflows. For example `float` data of shape 7x7x7, ABS 1e-3, smooth, with the last value infinite; or the last two
-values -3e38 and 3e38. Compression succeeds; decompression fails with "ran out of predictor selections while
-decompressing". The default algorithm is not affected.
+values -3e38 and 3e38; or finite data with a bound near the largest `float`, whose noise estimate overflows. Compression
+succeeds; decompression fails with "ran out of predictor selections while decompressing". The default algorithm is not
+affected.
 
 Suggested fix: take the minimum among the valid predictors only, and record a selection when all decline. The bytes of
 streams that can be decompressed today do not change. The original decompresses the streams the port writes.
@@ -62,9 +63,11 @@ Suggested fix: limit the sample to the frames that are left.
 The filter returns however many values the stream holds. HDF5 then copies a full chunk from the shorter buffer.
 
 Reproduction: a dataset with chunks of 30 million floats, whose chunk is a valid SZ3 stream of 1000 floats. Reading it
-crashes the process (SIGBUS) in h5py on macOS.
+crashes the process (SIGBUS) in h5py on macOS. A stream of more values than the chunk is decompressed in full first:
+1700 bytes that hold 400 million zeros take 3.3 GB for a chunk of 1000 floats.
 
-Suggested fix: compare the size with the dimensions and data type in `cd_values` when they are given.
+Suggested fix: before decompressing, compare the stream's configuration with the dimensions and data type in `cd_values`
+when they are given.
 
 ### SZ3-B004: Small streams can claim any number of bins
 - Type: resource (CWE-400)
@@ -77,8 +80,8 @@ Suggested fix: compare the size with the dimensions and data type in `cd_values`
 - Upstream: found in 36430a96a491; latest checked: 36430a96a491 (2026-12-31); reported: no
 - Port: fixed
 
-The counts of bins and of predictor selections come from the stream and are not compared with the number of elements. A
-code table with a single symbol takes no payload, so nothing else limits them.
+The counts of bins, predictor selections and regression coefficients come from the stream and are not compared with the
+number of elements. A code table with a single symbol takes no payload, so nothing else limits them.
 
 Reproduction: an ALGO_NOPRED stream of 97 bytes for 63x31 values, with the bin count overwritten by a huge number, did
 not finish in 10 seconds. The same limit is missing for the selection count (source only).
@@ -159,7 +162,8 @@ Suggested fix: refuse a beta below 1 when alpha is at least 1.
 - Port: fixed
 
 `encode` compares the number of bits with what `preprocess_encode` counted only after writing them. The same symbols in
-other proportions can take more. SZ3 itself always passes the same bins to both.
+other proportions can take more. A symbol that was not counted has a code of length 0 and is dropped without an error if
+the total still matches: counted `0 0 1 3`, encoded `0 0 1 1 2`. SZ3 itself always passes the same bins to both.
 
 ### SZ3-B010: Signed overflow while decompressing damaged BioMD streams
 - Type: portability (CWE-190)
@@ -202,3 +206,162 @@ within the bound everywhere, but the same input does not give the same bytes. Se
 - Port: fixed
 
 `<` is not a strict weak ordering when NaN is among the values, which makes `std::sort` undefined.
+
+### SZ3-B013: Integer data exceeds error bounds of 2^47 and above by one
+- Type: numeric
+- Effect: wrong-result
+- Trigger: rare-valid-input
+- Severity: medium
+- Security: no
+- Evidence: reproduced
+- Location: include/SZ3/api/impl/SZImpl.hpp:37
+- Upstream: found in 36430a96a491; latest checked: 36430a96a491 (2026-12-31); reported: no
+- Port: fixed
+
+Integers are coded as `double` within `floor(bound) + 0.49`, so that rounding the result stays within the bound. From
+2^47 to 2^52 that sum rounds to `floor(bound) + 0.5`, and a value that far off is rounded away.
+
+Reproduction: 1000 `int64_t` values `(i % 8) * 2^45 + (i % 7 == 0)`, ABS 2^47, ALGO_LORENZO_REG: the largest error is
+2^47 + 1. A relative bound on data with a range of about 9e15 does the same with the default algorithm.
+
+Suggested fix: use the largest `double` below `floor(bound) + 0.5` where the sum reaches it.
+
+### SZ3-B014: The interpolation block size of a stream can overflow to 0
+- Type: integer (CWE-190)
+- Effect: crash
+- Trigger: malformed-file
+- Severity: medium
+- Security: no
+- Evidence: read
+- Location: include/SZ3/decomposition/InterpolationDecomposition.hpp:74, decompress
+- Upstream: found in 36430a96a491; latest checked: 36430a96a491 (2026-12-31); reported: no
+- Port: fixed
+
+The block size is read from the stream and only checked for being even and not 0. Multiplied by the stride of a level it
+can wrap to 0, by which the dimensions are then divided. It takes a dimension above 2^32 and a block size of 2^31.
+
+Suggested fix: refuse block sizes other than 32, the only one that is written.
+
+### SZ3-B015: Dimensions of 1 in a stream multiply the memory to decompress it
+- Type: resource (CWE-400)
+- Effect: resource-exhaustion
+- Trigger: malformed-file
+- Severity: medium
+- Security: possible
+- Evidence: reproduced
+- Location: include/SZ3/utils/Config.hpp, load
+- Upstream: found in 36430a96a491; latest checked: 36430a96a491 (2026-12-31); reported: no
+- Port: fixed
+
+`setDims` drops dimensions of 1, but `load` accepts them. ALGO_LORENZO_REG pads every dimension by 2, so each of them
+triples the padded grid.
+
+Reproduction: a stream of 110 bytes with dimensions {2^26, 1, 1, 1} holds 256 MB of `float`; `sz3 -x` takes 7.8 GB.
+
+Suggested fix: refuse a dimension of 1 among others when loading.
+
+### SZ3-B016: sz3 copies paths into buffers of 1024 bytes
+- Type: memory (CWE-121)
+- Effect: memory-write
+- Trigger: option
+- Severity: medium
+- Security: no
+- Evidence: reproduced
+- Location: tools/sz3/sz3.cpp:170 and :195
+- Upstream: found in 36430a96a491; latest checked: 36430a96a491 (2026-12-31); reported: no
+- Port: fixed
+
+The paths given with `-z` and `-o` are copied with `strcpy`. Paths can be longer on Linux.
+
+Reproduction: `sz3 -f -1 8192 -i in.f32 -z <1200 characters> -M ABS 1e-3` aborts.
+
+Suggested fix: use `std::string`.
+
+### SZ3-B017: sz3 reports success when it cannot write its output
+- Type: error-handling (CWE-252)
+- Effect: false-success
+- Trigger: environment
+- Severity: medium
+- Security: no
+- Evidence: reproduced
+- Location: include/SZ3/utils/FileUtil.hpp:59, writefile
+- Upstream: found in 36430a96a491; latest checked: 36430a96a491 (2026-12-31); reported: no
+- Port: fixed
+
+Neither opening nor writing the file is checked.
+
+Reproduction: `sz3 -f -1 8192 -i in.f32 -z /nonexist/z -M ABS 1e-3` prints the compression ratio and exits with 0.
+
+### SZ3-B018: sz3 crashes when asked to decompress without a compressed file
+- Type: validation (CWE-476)
+- Effect: crash
+- Trigger: invalid-option
+- Severity: low
+- Security: no
+- Evidence: reproduced
+- Location: tools/sz3/sz3.cpp, main
+- Upstream: found in 36430a96a491; latest checked: 36430a96a491 (2026-12-31); reported: no
+- Port: fixed
+
+`sz3 -f -1 8192 -i in.f32 -x` passes a null path on and ends with a segmentation fault.
+
+### SZ3-B019: mdz accepts files shorter than the given dimensions
+- Type: validation
+- Effect: false-success
+- Trigger: malformed-file
+- Severity: medium
+- Security: no
+- Evidence: reproduced
+- Location: tools/mdz/mdz.cpp:63
+- Upstream: found in 36430a96a491; latest checked: 36430a96a491 (2026-12-31); reported: no
+- Port: fixed
+
+The number of values read is not compared with the dimensions. `mdz in.f32 -2 20 600 -a 1e-3` on a file of 8192 floats
+exits with 0 and reports a ratio and errors for 12000 values.
+
+### SZ3-B020: The HDF5 filter cannot read what SZ3 3.3.2 stored for types it did not support
+- Type: logic
+- Effect: rejects-valid
+- Trigger: rare-valid-input
+- Severity: medium
+- Security: no
+- Evidence: reproduced
+- Location: tools/H5Z-SZ3/src/H5Z_SZ3.cpp:293, H5Z_filter_sz3_impl
+- Upstream: found in 36430a96a491; latest checked: 36430a96a491 (2026-12-31); reported: no
+- Port: fixed
+
+For types that are neither integer nor floating point, such as h5py's `bool`, the 3.3.2 filter left the element count in
+`cd_values` at 0 and stored all chunks raw. Only raw chunks of less than 160 bytes are recognized.
+
+Reproduction: a file made by hand after the 3.3.2 source: `bool`, chunks of 1000. "chunk is not in a data format this
+SZ3 reads". The 3.3.2 filter itself was not run.
+
+Suggested fix: pass chunks without SZ3's magic number through when `cd_values` hold an element count of 0.
+
+### SZ3-B021: mdz overflows an int when counting levels of data with outliers
+- Type: portability (CWE-190)
+- Effect: none
+- Trigger: rare-valid-input
+- Severity: low
+- Security: no
+- Evidence: read
+- Location: include/SZ3/utils/KmeansUtil.hpp:364, get_cluster
+- Upstream: found in 36430a96a491; latest checked: 36430a96a491 (2026-12-31); reported: no
+- Port: fixed
+
+The distance of the largest value from the first level, in levels, is converted to `int` and incremented. An infinite
+value, or one like 1e30 that the sample missed, exceeds it.
+
+### SZ3-B022: The mdz functions do not compare the dimensions with the element count
+- Type: validation (CWE-125)
+- Effect: memory-read
+- Trigger: api
+- Severity: medium
+- Security: no
+- Evidence: read
+- Location: tools/mdz/include/mdz.hpp, MDZ_Compress
+- Upstream: found in 36430a96a491; latest checked: 36430a96a491 (2026-12-31); reported: no
+- Port: fixed
+
+A `Config` whose `num` was set by hand to another number than its dimensions give makes them read past the data. The
+command line tool always sets both.

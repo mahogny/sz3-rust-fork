@@ -392,15 +392,19 @@ impl Config {
         s
     }
 
+    /// What SZ3's `Config::print` prints.
+    pub fn description(&self) -> String {
+        let dims: String = self.dims.iter().map(|d| format!(" {d}")).collect();
+        format!(
+            "\nsz3MagicNumber = {}\nsz3DataVer = {}\nDimensions ={dims}\n{}",
+            self.sz3_magic_number,
+            version_str(self.sz3_data_ver),
+            self.save_ini()
+        )
+    }
+
     pub fn print(&self) {
-        println!("\nsz3MagicNumber = {}", self.sz3_magic_number);
-        println!("sz3DataVer = {}", version_str(self.sz3_data_ver));
-        print!("Dimensions =");
-        for d in &self.dims {
-            print!(" {d}");
-        }
-        println!();
-        print!("{}", self.save_ini());
+        print!("{}", self.description());
     }
 }
 
@@ -495,28 +499,22 @@ fn hex_float(b: &[u8]) -> Option<f64> {
     Some(v)
 }
 
-/// `std::stod`: as [`strtod`], but a number too large or too small for f64 is an error.
+/// `std::stod`: as [`strtod`], but a number too large or too small for a normal f64 is an error.
 fn stod(s: &str) -> Option<f64> {
     let v = strtod(s)?;
-    let number = s.trim_start_matches(|c: char| c.is_whitespace() || c == '+' || c == '-');
-    let (digits, exponent): (&str, &[char]) = match number.get(..2) {
-        Some("0x" | "0X") => (&number[2..], &['p', 'P']),
-        _ => (number, &['e', 'E']),
-    };
-    let is_number = digits.starts_with(|c: char| c.is_ascii_hexdigit() && !c.is_ascii_alphabetic() || c == '.')
-        || exponent[0] == 'p';
-    if is_number && v.is_infinite() {
-        return None;
-    }
-    let mantissa = digits.split(exponent).next().unwrap_or("");
+    let s = s.trim_start().trim_start_matches(['+', '-']);
+    let hex = s.get(..2).is_some_and(|p| p.eq_ignore_ascii_case("0x"));
+    let mantissa = if hex { &s[2..] } else { s };
+    let mut points = 0;
     let nonzero = mantissa
-        .chars()
-        .take_while(|c| c.is_ascii_hexdigit() || *c == '.')
-        .any(|c| c != '0' && c != '.');
-    if is_number && v == 0.0 && nonzero {
-        return None;
-    }
-    Some(v)
+        .bytes()
+        .take_while(|c| {
+            points += (*c == b'.') as usize;
+            points < 2 && (*c == b'.' || if hex { c.is_ascii_hexdigit() } else { c.is_ascii_digit() })
+        })
+        .any(|c| c != b'0' && c != b'.');
+    // Infinity and NaN written as such have no digits.
+    (!nonzero || v.is_normal()).then_some(v)
 }
 
 /// `std::stoi`: the integer at the start of `s`, if it fits.
@@ -603,7 +601,17 @@ mod tests {
         for v in ["1e400", "-1e400", "1e-400", "0x1p9999", "x"] {
             assert!(ini("GlobalSettings", &format!("AbsErrorBound = {v}")).is_err(), "{v}");
         }
-        for (v, want) in [("0x1p-3", 0.125), ("0", 0.0), ("0e5", 0.0), ("inf", f64::INFINITY)] {
+        assert!(ini("GlobalSettings", "AbsErrorBound = 1e-310").is_err());
+        for (v, want) in [
+            ("0x1p-3", 0.125),
+            ("0", 0.0),
+            ("0e5", 0.0),
+            ("0.0f", 0.0),
+            ("0abc", 0.0),
+            ("0x..8", 0.0),
+            ("1.0f", 1.0),
+            ("inf", f64::INFINITY),
+        ] {
             let c = ini("GlobalSettings", &format!("AbsErrorBound = {v}")).unwrap();
             assert_eq!(c.abs_error_bound, want, "{v}");
         }

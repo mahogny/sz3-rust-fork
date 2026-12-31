@@ -178,7 +178,9 @@ pub fn get_cluster(data: &[f32], sample_num: usize) -> (f32, f32, i32) {
         start += c - i as f32 * offset;
     }
     start /= k as f32;
-    let level_num = ((max as f64 - start as f64) / offset as f64).round() as i32 + 1;
+    let level_num = ((max as f64 - start as f64) / offset as f64).round() as i32;
+    // An outlier the sample missed can be any number of levels away.
+    let level_num = level_num.saturating_add(1);
     (start, offset, level_num)
 }
 

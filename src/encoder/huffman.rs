@@ -57,7 +57,8 @@ pub struct HuffmanEncoder {
     limit: [u64; MAX_LEN + 1],
     sorted: Vec<i32>,
     table: Vec<Entry>,
-    multi: Box<[Multi; 1 << MULTI_BITS]>,
+    /// Built with the other decoding tables; a code of fewer than two symbols has none.
+    multi: Option<Box<[Multi; 1 << MULTI_BITS]>>,
 }
 
 #[inline]
@@ -168,7 +169,7 @@ impl Default for HuffmanEncoder {
             limit: [0; MAX_LEN + 1],
             sorted: Vec::new(),
             table: Vec::new(),
-            multi: Box::new([Multi::default(); 1 << MULTI_BITS]),
+            multi: None,
         }
     }
 }
@@ -354,6 +355,9 @@ impl HuffmanEncoder {
         }
         // the table's ranks fit in u16: they number the codes of at most TABLE_BITS bits
         let mb = MULTI_BITS as usize;
+        let multi = self
+            .multi
+            .get_or_insert_with(|| Box::new([Multi::default(); 1 << MULTI_BITS]));
         for idx in 0..1usize << mb {
             let mut m = Multi::default();
             let mut used = 0usize;
@@ -369,7 +373,7 @@ impl HuffmanEncoder {
                 used += l;
             }
             m.len = used as u8;
-            self.multi[idx] = m;
+            multi[idx] = m;
         }
         Ok(())
     }
@@ -406,7 +410,9 @@ impl HuffmanEncoder {
         let zero_sym = self.sorted[0];
         let one_runs = self.count[1] == 2;
         let one_sym = if one_runs { self.sorted[1] } else { 0 };
-        let multi = &*self.multi;
+        let Some(multi) = self.multi.as_deref() else {
+            return corrupt("Huffman: no code table loaded");
+        };
         let sorted = &self.sorted[..];
         // a lookup reads MULTI_BITS bits and a code may be ml long; both must be loaded
         let need = ml.max(MULTI_BITS);
@@ -648,8 +654,10 @@ impl Encoder for HuffmanEncoder {
         let mut acc: u64 = 0;
         let mut nb: u32 = 0;
         let mut p = 0usize;
+        let mut unseen = false;
         let mut put = |e: u64| {
             let len = (e & 0xff) as u32;
+            unseen |= len == 0;
             acc = (acc << len) | (e >> 8);
             nb += len;
             if nb >= 32 {
@@ -676,7 +684,9 @@ impl Encoder for HuffmanEncoder {
                     .unwrap_or(0));
             }
         }
-        // A bin preprocess_encode did not count has a zero-length entry.
+        if unseen {
+            return Err(not_seen());
+        }
         if p as u64 * 8 + nb as u64 != self.payload_bits {
             return Err(Error::InvalidArgument(
                 "Huffman: bins differ from preprocess_encode's".into(),

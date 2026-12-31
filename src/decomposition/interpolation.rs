@@ -637,7 +637,8 @@ impl<const N: usize> Walk<N> {
                 v.set_eb(e);
             }
             let stride = 1usize << (level - 1);
-            let ibs = self.blocksize * stride;
+            // the block size comes from the stream
+            let ibs = self.blocksize.saturating_mul(stride);
             let mut counts = [0usize; N];
             for i in 0..N {
                 counts[i] = (self.dims[i] - 1) / ibs + 1;
@@ -648,7 +649,7 @@ impl<const N: usize> Walk<N> {
                 let mut end = [0usize; N];
                 for i in 0..N {
                     start[i] = k[i] * ibs;
-                    end[i] = (start[i] + ibs).min(self.dims[i] - 1);
+                    end[i] = start[i].saturating_add(ibs).min(self.dims[i] - 1);
                 }
                 grid.interpolation(data, start, end, self.cubic, v, self.direction, stride);
                 if v.failed() {
@@ -891,7 +892,11 @@ impl<T: SzFloat, const N: usize, Q: Quantizer<T>> Decomposition<T> for Interpola
                 "interpolation: beta below 1 would exceed the error bound".into(),
             ));
         }
-        let grid = self.init()?;
+        let grid = self.init().map_err(|e| match e {
+            // the settings are the caller's here
+            Error::Corrupt(m) => Error::InvalidArgument(m),
+            e => e,
+        })?;
         let walk = self.walk_params();
         let mut bins = zeros::<i32>(self.num_elements)?;
         let eb = self.quantizer.eb();
@@ -1016,5 +1021,23 @@ mod tests {
             vec![[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]
         );
         assert_eq!(permutations::<1>(), vec![[0]]);
+    }
+
+    /// A stream may hold any even block size.
+    #[test]
+    fn huge_block_sizes_are_one_block() {
+        let conf = Config::new(&[1000]).unwrap();
+        let new = || InterpolationDecomposition::<f32, 1, _>::new(crate::quantizer::LinearQuantizer::new(0.01, 512));
+        let data: Vec<f32> = (0..1000).map(|i| (i as f32 * 0.01).sin()).collect();
+        let mut d = new();
+        let bins = d.compress(&conf, &mut data.clone()).unwrap();
+        d.blocksize = 1 << 31;
+        let mut side = Vec::new();
+        d.save(&mut side).unwrap();
+        let mut d = new();
+        d.load(&mut Reader::new(&side), &conf).unwrap();
+        let mut out = vec![0f32; 1000];
+        d.decompress(&conf, &bins, &mut out).unwrap();
+        assert!(data.iter().zip(&out).all(|(a, b)| (a - b).abs() <= 0.0101));
     }
 }

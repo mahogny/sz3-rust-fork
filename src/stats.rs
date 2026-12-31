@@ -1,6 +1,6 @@
 //! Error-bound conversion and quality metrics.
 
-use crate::config::{Config, eb};
+use crate::config::{Config, eb, fmt_g_prec};
 use crate::error::{Error, Result};
 use crate::types::SzFloat;
 
@@ -88,6 +88,42 @@ pub struct Quality {
     pub norm_err: f64,
     pub norm_err_norm: f64,
     pub ac_eff: f64,
+}
+
+/// C's `%.{prec}G`.
+fn upper_g(v: f64, prec: usize) -> String {
+    fmt_g_prec(v, prec).to_uppercase()
+}
+
+/// C's `%f`.
+fn fixed(v: f64) -> String {
+    if v.is_nan() { "nan".into() } else { format!("{v:.6}") }
+}
+
+impl Quality {
+    /// The lines SZ3's `verify` prints.
+    pub fn report(&self) -> String {
+        let q = self;
+        [
+            format!(
+                "Min={}, Max={}, range={}",
+                upper_g(q.min, 20),
+                upper_g(q.max, 20),
+                upper_g(q.range, 20)
+            ),
+            format!("Max absolute error = {}", upper_g(q.max_abs_err, 2)),
+            format!("Max relative error = {}", upper_g(q.max_rel_err, 2)),
+            format!("Max pw relative error = {}", upper_g(q.max_pw_rel_err, 2)),
+            format!("PSNR = {}, NRMSE= {}", fixed(q.psnr), upper_g(q.nrmse, 10)),
+            format!(
+                "normError = {}, normErr_norm = {}",
+                fixed(q.norm_err),
+                fixed(q.norm_err_norm)
+            ),
+            format!("acEff={}\n", fixed(q.ac_eff)),
+        ]
+        .join("\n")
+    }
 }
 
 /// Compares two data sets of the same size, which must not be empty.

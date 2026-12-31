@@ -8,10 +8,25 @@ use std::time::Instant;
 
 use sz3::bytes::ByteWriter;
 use sz3::config::{EB_MAP, SZ3_DATA_VER, SZ3_VERSION, eb, fmt_g_prec, match_enum, strtod};
-use sz3::{Config, SzData, compress, decompress, stats};
+use sz3::{Config, SzData, compress, decompress_with, stats};
+
+/// Writes to standard output, ending quietly once nobody reads it, where `print!` would panic.
+fn put(args: std::fmt::Arguments) {
+    if std::io::stdout().write_fmt(args).is_err() {
+        std::process::exit(1);
+    }
+}
+
+macro_rules! out {
+    ($($a:tt)*) => { put(format_args!($($a)*)) };
+}
+
+macro_rules! outln {
+    ($($a:tt)*) => { put(format_args!("{}\n", format_args!($($a)*))) };
+}
 
 fn usage() -> ! {
-    print!(
+    out!(
         "Note: SZ3 command line arguments are backward compatible with SZ2, \n\
          \x20     use -h2 to show the supported SZ2 command line arguments. \n\
          Usage: sz3 <options>\n\
@@ -109,16 +124,6 @@ fn with_suffix(path: &OsStr, suffix: &str) -> OsString {
     p
 }
 
-/// C's `%.{prec}G`.
-fn fmt_upper_g(v: f64, prec: usize) -> String {
-    fmt_g_prec(v, prec).to_uppercase()
-}
-
-/// C's `%f`.
-fn fmt_f(v: f64) -> String {
-    if v.is_nan() { "nan".into() } else { format!("{v:.6}") }
-}
-
 fn parse_args(argv: &[OsString]) -> Result<Args, String> {
     let mut a = Args {
         binary_output: true,
@@ -161,7 +166,7 @@ fn parse_args(argv: &[OsString]) -> Result<Args, String> {
         let b = arg.as_bytes();
         if b.first() != Some(&b'-') || b.len() != 2 {
             if arg == "-h2" {
-                print!("{}", include_str!("sz2_usage.txt"));
+                out!("{}", include_str!("sz2_usage.txt"));
                 std::process::exit(0);
             } else if arg == "--help" {
                 usage();
@@ -171,8 +176,8 @@ fn parse_args(argv: &[OsString]) -> Result<Args, String> {
         match b[1] {
             b'h' => usage(),
             b'v' => {
-                println!("SZ3 Version: {SZ3_VERSION}");
-                println!("SZ3 Data Format Version: {SZ3_DATA_VER}");
+                outln!("SZ3 Version: {SZ3_VERSION}");
+                outln!("SZ3 Data Format Version: {SZ3_DATA_VER}");
                 std::process::exit(0);
             }
             b'b' => a.binary_output = true,
@@ -258,6 +263,13 @@ fn parse_args(argv: &[OsString]) -> Result<Args, String> {
     if a.in_path.is_none() || (a.eb_mode.is_none() && a.con_path.is_none()) {
         a.compression = false;
     }
+    if a.decompression && a.cmp_path.is_none() {
+        // -z without a name writes <input>.sz
+        match &a.in_path {
+            Some(inp) if a.compression => a.cmp_path = Some(with_suffix(inp, ".sz")),
+            _ => return Err("decompression needs the compressed file (-s/-z)".into()),
+        }
+    }
     if !a.compression && !a.decompression {
         return Err(
             "nothing to do: specify compression (-i with -z/-o and an error bound) or decompression (-s/-x)".into(),
@@ -322,12 +334,12 @@ fn run_compress<T: SzData>(a: &Args, conf: &Config) -> Result<(), String> {
     let path = Path::new(&out);
     let out = path.display();
     std::fs::write(path, &bytes).map_err(|e| format!("cannot write {out}: {e}"))?;
-    println!(
+    outln!(
         "compression ratio = {:.2} ",
         (conf.num * T::SIZE) as f64 / bytes.len() as f64
     );
-    println!("compression time = {secs:.6}");
-    println!("compressed data file = {out}");
+    outln!("compression time = {secs:.6}");
+    outln!("compressed data file = {out}");
     Ok(())
 }
 
@@ -335,9 +347,8 @@ fn run_decompress<T: SzData + std::fmt::Display>(a: &Args, conf: &mut Config) ->
     let cmp_path = Path::new(a.cmp_path.as_deref().unwrap());
     let cmp = std::fs::read(cmp_path).map_err(|e| format!("cannot read {}: {e}", cmp_path.display()))?;
     let t = Instant::now();
-    let (c, dec) = decompress::<T>(&cmp).map_err(|e| e.to_string())?;
+    let dec = decompress_with::<T>(conf, &cmp).map_err(|e| e.to_string())?;
     let secs = t.elapsed().as_secs_f64();
-    *conf = c;
     let out = a
         .dec_path
         .clone()
@@ -351,31 +362,27 @@ fn run_decompress<T: SzData + std::fmt::Display>(a: &Args, conf: &mut Config) ->
         }
         let o: Vec<f64> = ori.iter().map(|x| x.to_f64()).collect();
         let d: Vec<f64> = dec.iter().map(|x| x.to_f64()).collect();
-        let q = stats::verify(&o, &d);
-        let g20 = |v| fmt_upper_g(v, 20);
-        println!("Min={}, Max={}, range={}", g20(q.min), g20(q.max), g20(q.range));
-        println!("Max absolute error = {}", fmt_upper_g(q.max_abs_err, 2));
-        println!("Max relative error = {}", fmt_upper_g(q.max_rel_err, 2));
-        println!("Max pw relative error = {}", fmt_upper_g(q.max_pw_rel_err, 2));
-        println!("PSNR = {}, NRMSE= {}", fmt_f(q.psnr), fmt_upper_g(q.nrmse, 10));
-        println!(
-            "normError = {}, normErr_norm = {}",
-            fmt_f(q.norm_err),
-            fmt_f(q.norm_err_norm)
-        );
-        println!("acEff={}", fmt_f(q.ac_eff));
+        out!("{}", stats::verify(&o, &d).report());
     }
-    println!(
+    outln!(
         "compression ratio = {:.6}",
         (conf.num * T::SIZE) as f64 / cmp.len() as f64
     );
-    println!("decompression time = {secs:.6} seconds.");
-    println!("decompressed file = {}", out.display());
+    outln!("decompression time = {secs:.6} seconds.");
+    outln!("decompressed file = {}", out.display());
     Ok(())
 }
 
 fn run(argv: &[OsString]) -> Result<(), String> {
     let a = parse_args(argv)?;
+    let result = process(&a);
+    if a.del_cmp_path {
+        let _ = std::fs::remove_file(a.cmp_path.as_deref().unwrap());
+    }
+    result
+}
+
+fn process(a: &Args) -> Result<(), String> {
     // -1 nx / -2 nx ny / ...: the fastest dimension comes first on the command line.
     let rev: Vec<usize> = a.dims.iter().rev().copied().collect();
     // Without dimensions only decompression runs, and it takes them from the stream.
@@ -421,10 +428,10 @@ fn run(argv: &[OsString]) -> Result<(), String> {
             return Err("compression needs the dimensions (-1/-2/-3/-4)".into());
         }
         match a.dtype {
-            DType::F32 => run_compress::<f32>(&a, &conf)?,
-            DType::F64 => run_compress::<f64>(&a, &conf)?,
-            DType::I32 => run_compress::<i32>(&a, &conf)?,
-            DType::I64 => run_compress::<i64>(&a, &conf)?,
+            DType::F32 => run_compress::<f32>(a, &conf)?,
+            DType::F64 => run_compress::<f64>(a, &conf)?,
+            DType::I32 => run_compress::<i32>(a, &conf)?,
+            DType::I64 => run_compress::<i64>(a, &conf)?,
         }
     }
     if a.decompression {
@@ -432,17 +439,14 @@ fn run(argv: &[OsString]) -> Result<(), String> {
             return Err("the -a option (analysis) needs the original data path, specify it with -i <path>".into());
         }
         match a.dtype {
-            DType::F32 => run_decompress::<f32>(&a, &mut conf)?,
-            DType::F64 => run_decompress::<f64>(&a, &mut conf)?,
-            DType::I32 => run_decompress::<i32>(&a, &mut conf)?,
-            DType::I64 => run_decompress::<i64>(&a, &mut conf)?,
+            DType::F32 => run_decompress::<f32>(a, &mut conf)?,
+            DType::F64 => run_decompress::<f64>(a, &mut conf)?,
+            DType::I32 => run_decompress::<i32>(a, &mut conf)?,
+            DType::I64 => run_decompress::<i64>(a, &mut conf)?,
         }
     }
     if a.print_meta {
-        conf.print();
-    }
-    if a.del_cmp_path {
-        let _ = std::fs::remove_file(a.cmp_path.as_deref().unwrap());
+        out!("{}", conf.description());
     }
     Ok(())
 }

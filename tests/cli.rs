@@ -149,3 +149,52 @@ fn file_names_need_not_be_utf8() {
         .unwrap();
     assert!(out.status.success());
 }
+
+#[test]
+fn decompression_without_a_compressed_file() {
+    let dir = work_dir("cli_no_compressed");
+    let input = dir.join("in.dat");
+    std::fs::copy(INPUT, &input).unwrap();
+    let i = input.to_str().unwrap();
+    let out = sz3(&["-f", "-1", "8192", "-i", i, "-x"]);
+    assert_eq!(out.status.code(), Some(1));
+    // -z without a name writes <input>.sz, which -x then reads
+    ok(&["-f", "-1", "8192", "-i", i, "-z", "-x", "-M", "ABS", "1e-3"]);
+    assert_eq!(std::fs::metadata(dir.join("in.dat.sz.out")).unwrap().len(), 32768);
+    // the temporary file goes also when writing the output fails
+    let bad = dir.join("missing/out");
+    let out = sz3(&[
+        "-f",
+        "-1",
+        "8192",
+        "-i",
+        i,
+        "-o",
+        bad.to_str().unwrap(),
+        "-M",
+        "ABS",
+        "1e-3",
+    ]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(!dir.join("in.dat.sz.tmp").exists());
+}
+
+#[test]
+fn printing_the_configuration_keeps_the_requested_bound() {
+    let out = work_dir("cli_print").join("out");
+    let r = sz3(&[
+        "-f",
+        "-1",
+        "8192",
+        "-i",
+        INPUT,
+        "-o",
+        out.to_str().unwrap(),
+        "-M",
+        "REL",
+        "1e-3",
+        "-p",
+    ]);
+    assert!(r.status.success());
+    assert!(String::from_utf8_lossy(&r.stdout).contains("RelErrorBound = 0.001"));
+}

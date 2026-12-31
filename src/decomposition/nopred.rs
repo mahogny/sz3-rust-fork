@@ -1,6 +1,7 @@
 use super::Decomposition;
 use crate::bytes::Reader;
 use crate::config::Config;
+use crate::encoder::BinStream;
 use crate::error::{Result, corrupt};
 use crate::quantizer::Quantizer;
 use crate::types::SzFloat;
@@ -25,11 +26,18 @@ impl<T: SzFloat, Q: Quantizer<T>> Decomposition<T> for NoPredictionDecomposition
     }
 
     fn decompress(&mut self, conf: &Config, bins: &[i32], out: &mut [T]) -> Result<()> {
+        self.decompress_stream(conf, &mut BinStream::from_vec(bins.to_vec()), out)
+    }
+
+    fn decompress_stream(&mut self, conf: &Config, bins: &mut BinStream, out: &mut [T]) -> Result<()> {
         if bins.len() < conf.num {
             return corrupt("no-prediction: fewer bins than the data has elements");
         }
-        for (o, &b) in out[..conf.num].iter_mut().zip(bins) {
-            *o = self.quantizer.recover(T::ZERO, b)?;
+        for out in out[..conf.num].chunks_mut(4096) {
+            let bins = bins.take(out.len())?;
+            for (o, &b) in out.iter_mut().zip(bins) {
+                *o = self.quantizer.recover(T::ZERO, b)?;
+            }
         }
         Ok(())
     }

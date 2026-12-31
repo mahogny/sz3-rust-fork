@@ -1,7 +1,7 @@
 //! Python bindings: `szConfig` and the compress/decompress core of pysz's `sz` class.
 
 use numpy::{IntoPyArray, PyArray1, PyArrayDyn, PyArrayMethods};
-use pyo3::exceptions::{PyRuntimeError, PyTypeError, PyValueError};
+use pyo3::exceptions::{PyOverflowError, PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyTuple;
 use sz3::{Config, SzData};
@@ -14,7 +14,7 @@ fn err(e: sz3::Error) -> PyErr {
 }
 
 /// Configuration for SZ3 compression: `szConfig(data.shape)`, `szConfig(100, 200, 300)`.
-#[pyclass(name = "szConfig", module = "pysz", skip_from_py_object)]
+#[pyclass(name = "szConfig", module = "pysz", subclass, skip_from_py_object)]
 #[derive(Clone)]
 pub struct SzConfig {
     pub conf: Config,
@@ -51,26 +51,27 @@ impl SzConfig {
         if args.is_empty() {
             c.conf.set_dims(&[1]).map_err(err)?;
         } else {
-            c.set_dims(args)?;
+            c.conf.set_dims(&dims_from(args)?).map_err(err)?;
         }
         Ok(c)
     }
 
     /// Set dimensions: a tuple/list or individual integers.
     #[pyo3(name = "setDims", signature = (*args))]
-    fn set_dims(&mut self, args: &Bound<'_, PyTuple>) -> PyResult<()> {
+    fn set_dims(slf: &Bound<'_, Self>, args: &Bound<'_, PyTuple>) -> PyResult<()> {
+        // Before borrowing: iterating the argument may run code that uses this object.
         let d = dims_from(args)?;
-        self.conf
-            .set_dims(&d)
-            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        slf.try_borrow_mut()?.conf.set_dims(&d).map_err(err)?;
         Ok(())
     }
 
     /// Load configuration from an INI file.
     fn loadcfg(&mut self, cfgpath: &str) -> PyResult<()> {
+        let text =
+            std::fs::read(cfgpath).map_err(|e| PyRuntimeError::new_err(format!("Failed to load '{cfgpath}': {e}")))?;
         self.conf
-            .load_cfg(cfgpath)
-            .map_err(|e| PyRuntimeError::new_err(format!("Failed to load '{cfgpath}': {e}")))
+            .load_ini(&String::from_utf8_lossy(&text))
+            .map_err(|e| PyValueError::new_err(format!("Failed to load '{cfgpath}': {e}")))
     }
 
     #[getter]
@@ -158,11 +159,13 @@ impl SzConfig {
 
 /// An int, or an enum member with an int `value`.
 fn enum_value(v: &Bound<'_, PyAny>) -> PyResult<u8> {
-    if let Ok(i) = v.extract::<u8>() {
-        return Ok(i);
-    }
-    if let Ok(i) = v.getattr("value").and_then(|x| x.extract::<u8>()) {
-        return Ok(i);
+    let value = v.getattr("value");
+    for x in [Some(v), value.as_ref().ok()].into_iter().flatten() {
+        match x.extract::<u8>() {
+            Err(e) if e.is_instance_of::<PyOverflowError>(v.py()) => return Err(e),
+            Err(_) => {}
+            i => return i,
+        }
     }
     Err(PyTypeError::new_err(format!(
         "Expected int or Enum, got {}",
@@ -198,16 +201,15 @@ fn compress<'py>(
 ) -> PyResult<(Bound<'py, PyArray1<u8>>, f64)> {
     let shape: Vec<usize> = data.getattr("shape")?.extract()?;
     let nbytes: usize = data.getattr("nbytes")?.extract()?;
-    {
-        let mut c = config.borrow_mut();
-        if shape.is_empty() || shape.contains(&0) {
-            return Err(PyValueError::new_err("data must have at least one element"));
-        }
-        c.conf
-            .set_dims(&shape)
-            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+    if shape.is_empty() || shape.contains(&0) {
+        return Err(PyValueError::new_err("data must have at least one element"));
     }
-    let conf = config.borrow().conf.clone();
+    // One borrow, so another thread using the same config cannot come between.
+    let conf = {
+        let mut c = config.try_borrow_mut()?;
+        c.conf.set_dims(&shape).map_err(err)?;
+        c.conf.clone()
+    };
     let r = if let Some(r) = compress_as::<f32>(py, data, &conf)? {
         r
     } else if let Some(r) = compress_as::<f64>(py, data, &conf)? {

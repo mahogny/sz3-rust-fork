@@ -7,9 +7,10 @@ This is a fork of [jpcoding/sz3-rust](https://github.com/jpcoding/sz3-rust) by P
 port. The fork, by Johan Henriksson, follows SZ3 up to commit 36430a9 (after 3.4.0), replaces the C zstd
 library with [zstd-pure-rs](https://crates.io/crates/zstd-pure-rs), and hardens the code.
 
-* 2026-12-31: Hardening is in progress. The first of several audit rounds is done and its findings are fixed:
-  panics and long run times on damaged streams, `ALGO_LORENZO_REG` streams that could not be read back, and
-  smaller problems in the tools and bindings. API: `Config::new` and `set_dims` return a `Result`.
+* 2026-12-31: Hardening is in progress. Two of several audit rounds are done and their findings are fixed:
+  panics, long run times and memory use on damaged streams, `ALGO_LORENZO_REG` streams that could not be read
+  back, integers beyond very large error bounds, and problems in the tools and bindings. API: `Config::new`
+  and `set_dims` return a `Result`.
 
 Known bugs of SZ3 are listed in [UPSTREAM_BUGS.md](UPSTREAM_BUGS.md), differences in
 [DEVIATIONS.md](DEVIATIONS.md).

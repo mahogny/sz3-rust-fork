@@ -2,11 +2,11 @@
 
 - Format: 1
 - Upstream: SZ3 3.4.0, commit 36430a96a491484f1774ec3e256d9573cc35e410
-- Audited: 2026-12-31, 1 rounds
+- Audited: 2026-12-31, 2 rounds
 - Not covered: none known
 
 Streams are byte-identical for the same input, settings and zstd version (1.5.7), except as listed here and for
-SZ3-B001 and SZ3-B011.
+SZ3-B001, SZ3-B011 and SZ3-B013.
 
 ### SZ3-D001: mdz samples large frames with a fixed seed
 - Reason: determinism
@@ -22,11 +22,13 @@ Only the choice of levels is affected, and with it the ratio, by less than 1% in
 - Upstream: accepts some negative values, which act as one large block, and hangs on 0
 - Here: an error, also for streams that hold such a value
 
-### SZ3-D003: Error bounds that are not numbers are refused
+### SZ3-D003: Arguments that are not numbers are refused
 - Reason: safety
 - Output: none
 - Upstream: `sz3 -M ABS abc` reads the bound as 0 and stores the data losslessly
 - Here: an error
+
+`mdz` also refuses a batch size of `5x`, which SZ3 reads as 5. Error bounds may be followed by other text, as in SZ3.
 
 ### SZ3-D004: A quantbin_cnt of INT_MIN wraps
 - Reason: portability
@@ -38,7 +40,7 @@ Only the choice of levels is affected, and with it the ratio, by less than 1% in
 - Reason: safety
 - Output: none
 - Upstream: returns them to HDF5; see SZ3-B003
-- Here: an error, also for the raw chunks SZ3 3.3.2 stored for less than 160 bytes
+- Here: an error, except for the raw chunks SZ3 3.3.2 stored, whose size another filter may have changed
 
 ### SZ3-D006: zstd is zstd-pure-rs
 - Reason: portability
@@ -46,4 +48,28 @@ Only the choice of levels is affected, and with it the ratio, by less than 1% in
 - Upstream: links the C library, by default the 1.5.6 it bundles
 - Here: zstd-pure-rs, which writes the bytes of 1.5.7
 
-With 1.5.6, SZ3's streams can differ by a few bytes. Both read each other's.
+With 1.5.6, SZ3's streams can differ by a few bytes. Both read each other's. Some damaged frames that the C library
+decodes to something are refused.
+
+### SZ3-D007: The number of threads is not that of an OpenMP runtime
+- Reason: portability
+- Output: content
+- Upstream: up to the runtime; LLVM's also reads `OMP_DYNAMIC`, and has its own reading of `OMP_NUM_THREADS=0`
+- Here: `OMP_NUM_THREADS`, else one per core, and at most `OMP_THREAD_LIMIT`; other values are ignored
+
+With `openmp` set, the bytes depend on the number of threads. It is the same in both when `OMP_NUM_THREADS` is a
+positive number.
+
+### SZ3-D008: Dimensions of 1 are refused among others
+- Reason: safety
+- Output: none
+- Upstream: `setDims` drops them, but they can be set directly in a `Config`
+- Here: `set_dims` drops them too; compressing with them, or a stream that holds them, is an error
+
+See SZ3-B015.
+
+### SZ3-D009: Errors of the HDF5 filter are always printed
+- Reason: portability
+- Output: none
+- Upstream: printed only when HDF5, from 1.14.5, has paused its error stack
+- Here: printed to standard error, as well as put on the error stack

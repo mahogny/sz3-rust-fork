@@ -5,6 +5,7 @@
 use std::time::Instant;
 
 use crate::algo::{BoxedPredictor, lorenzo_regression};
+use crate::api::check_shape;
 use crate::bytes::Reader;
 use crate::compressor::GenericCompressor;
 use crate::config::{Config, eb};
@@ -377,6 +378,7 @@ pub fn mdz_compress_2d(
     if !(-1..COMPRESSOR_NAMES.len() as i32).contains(&method) {
         return Err(Error::InvalidArgument(format!("MDZ: unknown method {method}")));
     }
+    check_shape(&conf)?;
     let dims = conf.dims.clone();
     if dims.len() != 2 || input.len() < conf.num || dec.len() < conf.num {
         return Err(Error::InvalidArgument("MDZ: the data must be {frames, atoms}".into()));
@@ -451,6 +453,7 @@ pub fn mdz_compress_3d(
     method: i32,
     report: &mut MdzReport,
 ) -> Result<()> {
+    check_shape(conf)?;
     if conf.dims.len() != 3 || input.len() < conf.num || dec.len() < conf.num {
         return Err(Error::InvalidArgument(
             "MDZ: the data must be {frames, atoms, axes}".into(),
@@ -469,6 +472,7 @@ pub fn mdz_compress_3d(
     for c in 0..d2 {
         let mut c2 = conf.clone();
         c2.dims = vec![d0, d1];
+        c2.n = 2;
         c2.num = d0 * d1;
         let r = c * d0 * d1..(c + 1) * d0 * d1;
         mdz_compress_2d(c2, &planar[r.clone()], &mut out[r], batch_size, method, report)?;

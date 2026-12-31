@@ -10,6 +10,9 @@ mkdir -p plugins && cp target/release/libhdf5sz3.so plugins/   # .dylib on macOS
 export HDF5_PLUGIN_PATH=$PWD/plugins
 ```
 
+Linux and macOS only: on Windows the plugin would have to be linked to an HDF5 library, which the build
+does not do.
+
 The plugin calls HDF5 from the process that loads it. In Python, load h5py's HDF5 globally first:
 
 ```python

@@ -9,7 +9,7 @@ use crate::decomposition::{
     NoPredictionDecomposition,
 };
 use crate::encoder::{Encoder, HuffmanEncoder, SegmentedEncoder};
-use crate::error::{Error, Result};
+use crate::error::{Error, Result, corrupt};
 use crate::lossless::{Bypass, Lossless, Zstd};
 use crate::predictor::{ComposedPredictor, LorenzoPredictor, Predictor, RegressionPredictor};
 use crate::quantizer::LinearQuantizer;
@@ -172,8 +172,12 @@ pub fn compress_biomd<T: SzFloat>(conf: &mut Config, data: &[T], out: &mut Vec<u
             "ALGO_BIOMD: more values than an int counts; compress fewer frames at a time".into(),
         ));
     }
-    let mut copy = data.to_vec();
-    match biomd_compressor::<T>(conf)?.compress(conf, &mut copy, out, cap) {
+    let mut c = biomd_compressor::<T>(conf)?;
+    let bins = c.decomposition.compress_ref(&data[..conf.num]);
+    match bins
+        .and_then(|b| c.encode_bins(b))
+        .and_then(|buf| c.lossless.compress(&buf, out, cap))
+    {
         Err(Error::Fallback(_)) => {
             conf.cmpr_algo = algo::LOSSLESS;
             let mut raw = Vec::new();
@@ -185,6 +189,10 @@ pub fn compress_biomd<T: SzFloat>(conf: &mut Config, data: &[T], out: &mut Vec<u
 }
 
 pub fn decompress_biomd<T: SzFloat>(conf: &Config, cmp: &[u8], out: &mut [T]) -> Result<()> {
+    if conf.num > i32::MAX as usize {
+        // as compress_biomd never writes
+        return corrupt("BioMD: more values than an int counts");
+    }
     biomd_compressor::<T>(conf)?.decompress(conf, cmp, out)
 }
 

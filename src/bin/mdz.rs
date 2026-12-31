@@ -5,7 +5,7 @@ use std::ffi::OsString;
 use std::path::Path;
 use std::process::ExitCode;
 
-use sz3::config::{Config, eb, fmt_g_prec};
+use sz3::config::{Config, eb, strtod};
 use sz3::mdz::{COMPRESSOR_NAMES, MdzReport, mdz_compress_2d, mdz_compress_3d};
 use sz3::stats;
 
@@ -42,7 +42,7 @@ fn run(argv: &[OsString]) -> Result<(), String> {
         return Err("at least two dimensions must be larger than 1".into());
     }
     let Some(op) = args.get(p) else { usage() };
-    let bound: f64 = args.get(p + 1).and_then(|s| s.parse().ok()).ok_or("bad error bound")?;
+    let bound = args.get(p + 1).and_then(|s| strtod(s)).ok_or("bad error bound")?;
     p += 2;
     if op.as_bytes().get(1) == Some(&b'a') {
         conf.error_bound_mode = eb::ABS;
@@ -95,13 +95,7 @@ fn run(argv: &[OsString]) -> Result<(), String> {
     );
     let o: Vec<f64> = input.iter().map(|&x| x as f64).collect();
     let d: Vec<f64> = dec.iter().map(|&x| x as f64).collect();
-    let q = stats::verify(&o, &d);
-    println!("Max absolute error = {}", fmt_g_prec(q.max_abs_err, 2).to_uppercase());
-    println!(
-        "PSNR = {:.6}, NRMSE= {}",
-        q.psnr,
-        fmt_g_prec(q.nrmse, 10).to_uppercase()
-    );
+    print!("{}", stats::verify(&o, &d).report());
     Ok(())
 }
 

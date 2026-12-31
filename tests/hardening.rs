@@ -3,7 +3,8 @@
 
 use sz3::bytes::{ByteWriter, Reader};
 use sz3::config::{Config, algo as A, eb};
-use sz3::encoder::{BinStream, Encoder, HuffmanEncoder, SegmentedEncoder};
+use sz3::decomposition::{BioMdDecomposition, Decomposition};
+use sz3::encoder::{BinStream, Encoder, HuffmanEncoder, HuffmanEncoderV1, SegmentedEncoder};
 use sz3::lossless::{Lossless, Zstd};
 use sz3::mdz::{MdzReport, mdz_compress_2d};
 use sz3::{Error, SzData, compress, compress_size_bound, compress_with, decompress};
@@ -229,4 +230,149 @@ fn mdz_takes_short_trajectories_and_nan() {
     for method in [-2, 5] {
         assert!(mdz(20, atoms, &wave(20 * atoms), 0, method).is_err());
     }
+}
+
+#[test]
+fn bins_that_were_not_counted_are_refused() {
+    // The counted bins and these take the same number of bits.
+    for step in [1, 1 << 20] {
+        let seen = [0, 0, 1, 3].map(|b| b * step);
+        let mut enc = HuffmanEncoder::new();
+        enc.preprocess_encode(&seen, 0);
+        assert!(enc.encode(&seen, &mut Vec::new()).is_ok());
+        assert!(enc.encode(&[0, 0, 1, 1, 2].map(|b| b * step), &mut Vec::new()).is_err());
+    }
+    let mut enc = SegmentedEncoder::<HuffmanEncoder>::new(4);
+    enc.preprocess_encode(&[1, 7], 0);
+    for other in [&[2, 8, 9][..], &[1, 8], &[1, 7, 0], &[]] {
+        assert!(enc.encode(other, &mut Vec::new()).is_err());
+    }
+}
+
+#[test]
+fn encoders_can_be_reused() {
+    let table = |bins: &[i32]| {
+        let mut e = SegmentedEncoder::<HuffmanEncoder>::new(4);
+        e.preprocess_encode(bins, 0);
+        let mut b = Vec::new();
+        e.save(&mut b);
+        b
+    };
+    let mut e = SegmentedEncoder::<HuffmanEncoder>::new(4);
+    // a load that fails within a table
+    assert!(e.load(&mut Reader::new(&[1, 0, 0, 0, 5, 2, 0, 0, 0])).is_err());
+    assert!(e.decode(&mut Reader::new(&[0; 16]), 6).is_err());
+    // encoding, then loading, and the reverse
+    e.preprocess_encode(&[1, 7], 0);
+    e.load(&mut Reader::new(&table(&[0]))).unwrap();
+    e.save(&mut Vec::new());
+    assert!(e.encode(&[1, 7], &mut Vec::new()).is_err());
+    e.load(&mut Reader::new(&table(&[1, 9]))).unwrap();
+    e.preprocess_encode(&[5, 3, 3, 3, 3, 3], 0);
+    assert!(e.decode(&mut Reader::new(&[0; 16]), 2).is_err());
+
+    let mut v1 = HuffmanEncoderV1::new();
+    assert!(v1.decode(&mut Reader::new(&[0; 8]), 1).is_err());
+    assert!(v1.encode(&[1], &mut Vec::new()).is_err());
+    assert!(v1.load(&mut Reader::new(&[9, 0, 0, 0])).is_err());
+    assert!(v1.decode(&mut Reader::new(&[0; 8]), 1).is_err());
+}
+
+#[test]
+fn a_biomd_decomposition_can_be_reused() {
+    // Waters drifting out of the box of the first frame.
+    let (frames, waters) = (3, 20);
+    let mut data = Vec::new();
+    for t in 0..frames {
+        for w in 0..waters {
+            let o = [
+                w as f32 * 0.31 + 2.0 * t as f32,
+                (w % 5) as f32 * 0.3,
+                (w % 3) as f32 * 0.3,
+            ];
+            for d in [[0.0, 0.0, 0.0], [0.09572, 0.0, 0.0], [-0.02399, 0.09266, 0.0]] {
+                data.extend((0..3).map(|c| o[c] + d[c]));
+            }
+        }
+    }
+    let conf = abs_conf(&[frames, waters * 3, 3], A::BIOMD);
+    let still: Vec<f32> = data[..waters * 9].repeat(frames);
+    let mut used = BioMdDecomposition::<f32>::new(&conf).unwrap();
+    let mut side = Vec::new();
+    let mut first = BioMdDecomposition::<f32>::new(&conf).unwrap();
+    first.compress(&conf, &mut still.clone()).unwrap();
+    first.save(&mut side).unwrap();
+    // set every group's mode to the one that uses the box
+    used.load(&mut Reader::new(&side), &conf).unwrap();
+    let bins = used.compress(&conf, &mut data.clone()).unwrap();
+    let mut fresh = BioMdDecomposition::<f32>::new(&conf).unwrap();
+    assert_eq!(bins, fresh.compress(&conf, &mut data.clone()).unwrap());
+    let mut out = vec![0f32; data.len()];
+    used.decompress(&conf, &bins, &mut out).unwrap();
+    assert!(data.iter().zip(&out).all(|(a, b)| (a - b).abs() <= 1e-3));
+}
+
+#[test]
+fn mdz_refuses_inconsistent_shapes_and_takes_outliers() {
+    for (dims, num) in [(vec![20, 300], 10), (vec![20, 0], 0)] {
+        let mut c = abs_conf(&[20, 300], A::LORENZO_REG);
+        (c.dims, c.num) = (dims, num);
+        for method in -1..5 {
+            let (data, mut out) = (vec![0f32; num], vec![0f32; num]);
+            assert!(mdz_compress_2d(c.clone(), &data, &mut out, 0, method, &mut MdzReport::default()).is_err());
+        }
+    }
+    let atoms = 60000;
+    let mut data: Vec<f32> = (0..2 * atoms).map(|i| (i % 10) as f32).collect();
+    data[77] = 1e30;
+    let out = mdz(2, atoms, &data, 0, -1).unwrap();
+    assert!(data.iter().zip(&out).all(|(a, b)| (a - b).abs() <= 1e-3));
+}
+
+#[test]
+fn large_integer_bounds_hold() {
+    for e in 40..52 {
+        let bound = 1i64 << e;
+        let data: Vec<i64> = (0..1000).map(|i| (i % 8) * (bound / 4) + (i % 7 == 0) as i64).collect();
+        for algo in [A::LORENZO_REG, A::INTERP, A::NOPRED] {
+            let mut conf = abs_conf(&[1000], algo);
+            conf.abs_error_bound = bound as f64;
+            let (_, out) = decompress::<i64>(&compress(&conf, &data).unwrap()).unwrap();
+            let worst = data.iter().zip(&out).map(|(a, b)| (a - b).abs()).max().unwrap();
+            assert!(worst <= bound, "2^{e}, algorithm {algo}: {worst}");
+        }
+    }
+}
+
+#[test]
+fn dimensions_of_one_are_refused_among_others() {
+    let mut conf = abs_conf(&[64], A::LORENZO_REG);
+    assert!(compress(&conf.clone(), &[1f32; 64]).is_ok());
+    (conf.n, conf.dims) = (2, vec![64, 1]);
+    assert!(compress(&conf, &[1f32; 64]).is_err());
+    assert!(compress(&abs_conf(&[1], A::LORENZO_REG), &[1f32]).is_ok());
+}
+
+#[test]
+fn a_bin_stream_hands_out_slices() {
+    let mut next = 0;
+    let mut s = BinStream::new(
+        40000,
+        Box::new(move |out: &mut [i32]| {
+            for o in out {
+                *o = next;
+                next += 1;
+            }
+            Ok(())
+        }),
+    );
+    let mut want = 0..;
+    for n in [1, 0, 16383, 5, 20000, 3000] {
+        let got = s.take(n).unwrap().to_vec();
+        assert_eq!(got, want.by_ref().take(n).collect::<Vec<i32>>());
+    }
+    assert_eq!(s.next_bin(), 39389);
+    assert!(s.take(611).is_err());
+    assert_eq!(s.take(610).unwrap().last(), Some(&39999));
+    assert!(s.finish().is_ok());
 }

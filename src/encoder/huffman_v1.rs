@@ -5,9 +5,9 @@
 //! each node's symbol (i32) and leaf flag (u8). `decode` reads the payload's byte length (u64),
 //! then walks the tree MSB-first.
 
-use super::Encoder;
+use super::{BinStream, Encoder};
 use crate::bytes::Reader;
-use crate::error::{Result, corrupt, with_room};
+use crate::error::{Error, Result, corrupt, with_room};
 
 #[derive(Clone, Copy, Default)]
 struct Node {
@@ -104,17 +104,17 @@ impl HuffmanEncoderV1 {
 }
 
 impl Encoder for HuffmanEncoderV1 {
-    fn preprocess_encode(&mut self, _: &[i32], _: i32) {
-        unreachable!("HuffmanEncoderV1 only decodes data version 3.3.2")
-    }
-    fn save(&self, _: &mut Vec<u8>) {
-        unreachable!("HuffmanEncoderV1 only decodes data version 3.3.2")
-    }
+    // Only decodes data version 3.3.2; encode reports it.
+    fn preprocess_encode(&mut self, _: &[i32], _: i32) {}
+    fn save(&self, _: &mut Vec<u8>) {}
     fn encode(&self, _: &[i32], _: &mut Vec<u8>) -> Result<()> {
-        unreachable!("HuffmanEncoderV1 only decodes data version 3.3.2")
+        Err(Error::Unsupported(
+            "HuffmanEncoderV1 only decodes data version 3.3.2".into(),
+        ))
     }
 
     fn load(&mut self, r: &mut Reader) -> Result<()> {
+        *self = Self::default();
         self.offset = r.i32()?;
         if r.remaining() < 8 {
             return corrupt("Huffman V1: truncated tree header");
@@ -132,12 +132,35 @@ impl Encoder for HuffmanEncoderV1 {
             4
         };
         let tree = r.take(1 + 2 * n * w + 4 * n + n)?;
-        self.build_tree(&tree[1..], n)
+        let built = self.build_tree(&tree[1..], n);
+        if built.is_err() {
+            self.nodes.clear();
+        }
+        built
+    }
+
+    fn decode_stream<'a>(&'a self, r: &mut Reader<'a>, n: usize) -> Result<BinStream<'a>> {
+        match self.nodes.first() {
+            Some(root) if root.leaf => {
+                r.u64()?;
+                let bin = root.sym.wrapping_add(self.offset);
+                Ok(BinStream::new(
+                    n,
+                    Box::new(move |out: &mut [i32]| {
+                        out.fill(bin);
+                        Ok(())
+                    }),
+                ))
+            }
+            _ => Ok(BinStream::from_vec(self.decode(r, n)?)),
+        }
     }
 
     fn decode(&self, r: &mut Reader, n: usize) -> Result<Vec<i32>> {
         let len = r.u64()?;
-        let root = self.nodes[0];
+        let Some(&root) = self.nodes.first() else {
+            return Err(Error::InvalidArgument("Huffman V1: no code tree loaded".into()));
+        };
         if root.leaf {
             // A constant stream: SZ3 does not consume the payload bytes here.
             let mut out = with_room(n)?;
@@ -148,6 +171,9 @@ impl Encoder for HuffmanEncoderV1 {
             return corrupt("Huffman V1: encoded length exceeds compressed buffer");
         }
         let bytes = r.take(len as usize)?;
+        if n.div_ceil(8) > bytes.len() {
+            return corrupt("Huffman V1: corrupted encoded stream");
+        }
         let mut out = with_room(n)?;
         if n > 0 {
             let mut cur = 0usize;

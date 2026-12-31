@@ -34,6 +34,11 @@ impl<T: SzFloat, D: Decomposition<T>, E: Encoder, L: Lossless> GenericCompressor
     /// The bytes handed to the lossless stage.
     pub fn encode(&mut self, conf: &Config, data: &mut [T]) -> Result<Vec<u8>> {
         let bins = self.decomposition.compress(conf, data)?;
+        self.encode_bins(bins)
+    }
+
+    /// As [`GenericCompressor::encode`], from the bins the decomposition gave.
+    pub fn encode_bins(&mut self, bins: Vec<i32>) -> Result<Vec<u8>> {
         let (lo, hi) = self.decomposition.out_range();
         if lo != 0 {
             return Err(Error::InvalidArgument(

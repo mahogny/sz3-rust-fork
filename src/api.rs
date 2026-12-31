@@ -46,7 +46,13 @@ fn too_many_dimensions() -> Error {
 
 /// The shape fields are public, so check that they agree before anything divides by or indexes
 /// with them.
-fn check_shape(conf: &Config) -> Result<()> {
+/// Whether a dimension of 1 accompanies others. `set_dims` drops these, in SZ3 too; each would triple
+/// the memory that blockwise decompression pads its grid to.
+fn has_idle_dimension(dims: &[usize]) -> bool {
+    dims.len() > 1 && dims.contains(&1)
+}
+
+pub(crate) fn check_shape(conf: &Config) -> Result<()> {
     if conf.dims.is_empty() {
         return Err(Error::InvalidArgument("the configuration has no dimensions".into()));
     }
@@ -56,6 +62,11 @@ fn check_shape(conf: &Config) -> Result<()> {
     // Not all algorithms look at the shape, but no stream can store more dimensions.
     if conf.dims.len() > 4 {
         return Err(too_many_dimensions());
+    }
+    if has_idle_dimension(&conf.dims) {
+        return Err(Error::InvalidArgument(
+            "dimensions of 1 must be left out, as set_dims does".into(),
+        ));
     }
     let num = conf.dims.iter().try_fold(1usize, |n, &d| n.checked_mul(d));
     if conf.n as usize != conf.dims.len() || num != Some(conf.num) {
@@ -84,14 +95,16 @@ pub fn compress_size_bound<T: SzData>(conf: &Config) -> usize {
     }
 }
 
-/// Threads for `openmp = true`, as an OpenMP build picks them: `OMP_NUM_THREADS`, else one per
-/// core.
+/// Threads for `openmp = true`: `OMP_NUM_THREADS`, else one per core, and at most
+/// `OMP_THREAD_LIMIT`. Values that are not positive numbers are ignored.
 pub fn num_threads() -> usize {
-    std::env::var("OMP_NUM_THREADS")
-        .ok()
-        .and_then(|v| v.split(',').next().and_then(|n| n.trim().parse::<usize>().ok()))
-        .filter(|&n| n > 0)
+    let var = |name: &str| {
+        let v = std::env::var(name).ok()?;
+        v.split(',').next()?.trim().parse::<usize>().ok().filter(|&n| n > 0)
+    };
+    var("OMP_NUM_THREADS")
         .unwrap_or_else(|| std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1))
+        .min(var("OMP_THREAD_LIMIT").unwrap_or(usize::MAX))
 }
 
 /// The dimension the chunked layout splits, the chunk count, and (outer, extent, inner) sizes.
@@ -155,6 +168,14 @@ pub fn compress_with_capacity<T: SzData>(conf: &mut Config, data: &[T], capacity
     Ok(out)
 }
 
+/// The bound for integers coded as floats: floor(bound) + 0.49, so rounding each decompressed value
+/// lands within the bound. From 2^47 that sum can round to a half, which must stay out of reach.
+fn integer_bound(bound: f64) -> f64 {
+    let whole = bound.floor();
+    let b = whole + 0.49;
+    if b - whole == 0.5 { b.next_down() } else { b }
+}
+
 fn compress_impl<T: SzData>(conf: &mut Config, data: &[T], out: &mut Vec<u8>, cap: usize) -> Result<usize> {
     if let Some(f) = T::as_f32_slice(data) {
         return compress_float(conf, f, out, cap);
@@ -162,13 +183,12 @@ fn compress_impl<T: SzData>(conf: &mut Config, data: &[T], out: &mut Vec<u8>, ca
     if let Some(f) = T::as_f64_slice(data) {
         return compress_float(conf, f, out, cap);
     }
-    // Integers go through the float type that holds them, within floor(bound) + 0.49, so rounding
-    // each decompressed value lands within the bound.
+    // Integers go through the float type that holds them.
     if T::FLOAT_SIZE == 4 {
         let mut v: Vec<f32> = with_room(data.len())?;
         v.extend(data.iter().map(|x| x.to_f64() as f32));
         cal_abs_error_bound(conf, &v, None)?;
-        conf.abs_error_bound = conf.abs_error_bound.floor() + 0.49;
+        conf.abs_error_bound = integer_bound(conf.abs_error_bound);
         compress_float(conf, &v, out, cap)
     } else {
         let mut v: Vec<f64> = with_room(data.len())?;
@@ -179,7 +199,7 @@ fn compress_impl<T: SzData>(conf: &mut Config, data: &[T], out: &mut Vec<u8>, ca
             ));
         }
         cal_abs_error_bound(conf, &v, None)?;
-        conf.abs_error_bound = conf.abs_error_bound.floor() + 0.49;
+        conf.abs_error_bound = integer_bound(conf.abs_error_bound);
         compress_float(conf, &v, out, cap)
     }
 }
@@ -381,8 +401,9 @@ pub fn dispatch_compress<F: SzFloat>(conf: &mut Config, data: &[F], out: &mut Ve
 }
 
 /// Reads the header and the configuration of a stream; returns them with the payload.
-fn read_stream(cmp: &[u8]) -> Result<(Config, &[u8])> {
-    let mut conf = Config::default();
+///
+/// Settings the stream does not store keep their value in `conf`.
+fn read_stream(mut conf: Config, cmp: &[u8]) -> Result<(Config, &[u8])> {
     let mut r = Reader::new(cmp);
     if cmp.len() < 16 {
         return corrupt("compressed data is smaller than the header");
@@ -420,19 +441,31 @@ fn load_config(conf: &mut Config, r: &mut Reader) -> Result<()> {
     if conf.dims.is_empty() {
         return corrupt("the stream has no dimensions");
     }
+    if has_idle_dimension(&conf.dims) {
+        return corrupt("the stream stores a dimension of 1, which SZ3 leaves out");
+    }
     Ok(())
 }
 
 /// Decompresses an SZ3 stream; returns its configuration and the values.
 pub fn decompress<T: SzData>(cmp: &[u8]) -> Result<(Config, Vec<T>)> {
-    let (mut conf, payload) = read_stream(cmp)?;
-    let out = decompress_payload::<T>(&mut conf, payload)?;
+    let mut conf = Config::default();
+    let out = decompress_with(&mut conf, cmp)?;
     Ok((conf, out))
+}
+
+/// As [`decompress`], loading the stream's configuration over `conf`, which keeps the settings the
+/// stream does not store. An error leaves `conf` as it was.
+pub fn decompress_with<T: SzData>(conf: &mut Config, cmp: &[u8]) -> Result<Vec<T>> {
+    let (mut c, payload) = read_stream(conf.clone(), cmp)?;
+    let out = decompress_payload::<T>(&mut c, payload)?;
+    *conf = c;
+    Ok(out)
 }
 
 /// The configuration stored in a stream, without decompressing it.
 pub fn stream_config(cmp: &[u8]) -> Result<Config> {
-    Ok(read_stream(cmp)?.0)
+    Ok(read_stream(Config::default(), cmp)?.0)
 }
 
 fn decompress_payload<T: SzData>(conf: &mut Config, payload: &[u8]) -> Result<Vec<T>> {

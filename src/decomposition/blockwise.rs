@@ -4,6 +4,7 @@ use super::{Decomposition, dims_array};
 use crate::blockwise::Padded;
 use crate::bytes::Reader;
 use crate::config::Config;
+use crate::encoder::BinStream;
 use crate::error::{Result, corrupt, zeros};
 use crate::predictor::{Kernel, LorenzoPredictor, Predictor, lorenzo_predict, regression_predict};
 use crate::quantizer::Quantizer;
@@ -105,15 +106,20 @@ impl<T: SzFloat, const N: usize, P: Predictor<T, N>, Q: Quantizer<T>> Decomposit
     }
 
     fn decompress(&mut self, conf: &Config, bins: &[i32], out: &mut [T]) -> Result<()> {
-        if bins.len() < conf.num {
+        self.decompress_stream(conf, &mut BinStream::from_vec(bins.to_vec()), out)
+    }
+
+    fn decompress_stream(&mut self, conf: &Config, stream: &mut BinStream, out: &mut [T]) -> Result<()> {
+        if stream.len() < conf.num {
             return corrupt("blockwise: fewer bins than the grid consumes");
         }
         let dims = dims_array::<N>(conf)?;
         let mut padded = Padded::<T, N>::new(None, dims, self.padding)?;
         let mut block = padded.block_iter(Self::block_size(conf)?);
-        let mut k = 0;
         loop {
             let use_main = self.predictor.predecompress(&block)?;
+            let bins = stream.take(block.sizes().iter().product())?;
+            let mut k = 0;
             let p: &dyn Predictor<T, N> = if use_main { &self.predictor } else { &self.fallback };
             let buf = &mut padded.buf;
             let ds = block.strides;
@@ -186,8 +192,10 @@ impl<T: SzFloat, const N: usize, P: Predictor<T, N>, Q: Quantizer<T>> Decomposit
     }
 
     fn load(&mut self, r: &mut Reader, conf: &Config) -> Result<()> {
-        self.fallback.load(r, conf.num)?;
-        self.predictor.load(r, conf.num)?;
+        let bs = Self::block_size(conf)?;
+        let blocks = dims_array::<N>(conf)?.iter().map(|d| d.div_ceil(bs)).product();
+        self.fallback.load(r, blocks)?;
+        self.predictor.load(r, blocks)?;
         self.quantizer.load(r)
     }
 

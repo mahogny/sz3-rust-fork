@@ -774,6 +774,71 @@ impl<T: SzFloat> BioMdDecomposition<T> {
         })
     }
 
+    /// [`Decomposition::compress`], which here only reads its input.
+    pub fn compress_ref(&mut self, data: &[T]) -> Result<Vec<i32>> {
+        let fv = self.atoms * 3;
+        self.find_fill_frames(data);
+        self.choose_step(data)?;
+        let mut layout = Layout::default();
+        let (waters, bonded, unbonded) = self.detect_layout(data, &mut layout);
+        self.unbonded_box = self.coded_frames == 1 && waters.is_empty() && bonded.len() * 4 < self.atoms;
+
+        let groups: [&[u32]; NUM_GROUPS] = [&waters, &waters, &bonded, &unbonded];
+        let mut raw = Vec::new();
+        let mut w = SymbolWriter {
+            streams: vec![Vec::new(); NUM_STREAMS],
+            raw: BitAppender::new(&mut raw),
+        };
+        for k in 0..waters.len() {
+            w.put(S_WATER_GAP, waters[k] - if k > 0 { waters[k - 1] } else { 0 });
+        }
+        for i in 0..self.atoms {
+            if layout.kind[i] == K_OTHER {
+                w.put(S_BOND_REF, layout.bond[i] as u32);
+            }
+        }
+        let mut frame = self.frame()?;
+        let intra = [0usize; NUM_GROUPS];
+        self.modes = [1, 0, 0, 0];
+        let inv_step = 1.0 / self.step;
+        for t in 0..self.coded_frames {
+            for (q, &x) in frame.cur.iter_mut().zip(&data[t * fv..(t + 1) * fv]) {
+                let y = x.to_f64() * inv_step;
+                *q = (y + 0.5f64.copysign(y)) as i32;
+            }
+            if t == 0 {
+                let (lo, hi) = water_box(&frame.cur, if self.unbonded_box { &unbonded } else { &waters });
+                self.box_min = lo;
+                frame.box_min = lo;
+                self.box_size = [0, 1, 2].map(|c| (hi[c] - lo[c] + 1) as u32);
+                frame.set_water_box(&self.box_size);
+            }
+            if t == 1 {
+                choose_modes(&frame, &layout, groups, &mut self.modes);
+            }
+            let mode = if t > 0 { self.modes } else { intra };
+            for i in 0..self.atoms {
+                frame.put_atom(&layout, &mode, i, &mut w);
+            }
+            std::mem::swap(&mut frame.cur, &mut frame.prev);
+        }
+        let SymbolWriter { streams, raw: appender } = w;
+        appender.flush();
+        self.raw_bits = raw;
+
+        let mut bins = Vec::with_capacity(NUM_STREAMS + streams.iter().map(|s| s.len()).sum::<usize>());
+        for s in &streams {
+            if s.len() > i32::MAX as usize {
+                return Err(Error::InvalidArgument(
+                    "BioMD: a stream of more symbols than an int counts".into(),
+                ));
+            }
+            bins.push(s.len() as i32);
+            bins.extend_from_slice(s);
+        }
+        Ok(bins)
+    }
+
     fn has_box(&self) -> bool {
         self.unbonded_box || self.num_waters > 0
     }
@@ -933,68 +998,7 @@ fn choose_modes(frame: &Frame, layout: &Layout, groups: [&[u32]; NUM_GROUPS], mo
 
 impl<T: SzFloat> Decomposition<T> for BioMdDecomposition<T> {
     fn compress(&mut self, conf: &Config, data: &mut [T]) -> Result<Vec<i32>> {
-        let data = &data[..conf.num];
-        let fv = self.atoms * 3;
-        self.find_fill_frames(data);
-        self.choose_step(data)?;
-        let mut layout = Layout::default();
-        let (waters, bonded, unbonded) = self.detect_layout(data, &mut layout);
-        self.unbonded_box = self.coded_frames == 1 && waters.is_empty() && bonded.len() * 4 < self.atoms;
-
-        let groups: [&[u32]; NUM_GROUPS] = [&waters, &waters, &bonded, &unbonded];
-        let mut raw = Vec::new();
-        let mut w = SymbolWriter {
-            streams: vec![Vec::new(); NUM_STREAMS],
-            raw: BitAppender::new(&mut raw),
-        };
-        for k in 0..waters.len() {
-            w.put(S_WATER_GAP, waters[k] - if k > 0 { waters[k - 1] } else { 0 });
-        }
-        for i in 0..self.atoms {
-            if layout.kind[i] == K_OTHER {
-                w.put(S_BOND_REF, layout.bond[i] as u32);
-            }
-        }
-        let mut frame = self.frame()?;
-        let intra = [0usize; NUM_GROUPS];
-        self.modes[G_WATER_H..].fill(0);
-        let inv_step = 1.0 / self.step;
-        for t in 0..self.coded_frames {
-            for (q, &x) in frame.cur.iter_mut().zip(&data[t * fv..(t + 1) * fv]) {
-                let y = x.to_f64() * inv_step;
-                *q = (y + 0.5f64.copysign(y)) as i32;
-            }
-            if t == 0 {
-                let (lo, hi) = water_box(&frame.cur, if self.unbonded_box { &unbonded } else { &waters });
-                self.box_min = lo;
-                frame.box_min = lo;
-                self.box_size = [0, 1, 2].map(|c| (hi[c] - lo[c] + 1) as u32);
-                frame.set_water_box(&self.box_size);
-            }
-            if t == 1 {
-                choose_modes(&frame, &layout, groups, &mut self.modes);
-            }
-            let mode = if t > 0 { self.modes } else { intra };
-            for i in 0..self.atoms {
-                frame.put_atom(&layout, &mode, i, &mut w);
-            }
-            std::mem::swap(&mut frame.cur, &mut frame.prev);
-        }
-        let SymbolWriter { streams, raw: appender } = w;
-        appender.flush();
-        self.raw_bits = raw;
-
-        let mut bins = Vec::with_capacity(NUM_STREAMS + streams.iter().map(|s| s.len()).sum::<usize>());
-        for s in &streams {
-            if s.len() > i32::MAX as usize {
-                return Err(Error::InvalidArgument(
-                    "BioMD: a stream of more symbols than an int counts".into(),
-                ));
-            }
-            bins.push(s.len() as i32);
-            bins.extend_from_slice(s);
-        }
-        Ok(bins)
+        self.compress_ref(&data[..conf.num])
     }
 
     fn decompress(&mut self, conf: &Config, bins: &[i32], out: &mut [T]) -> Result<()> {
@@ -1060,6 +1064,7 @@ impl<T: SzFloat> Decomposition<T> for BioMdDecomposition<T> {
     }
 
     fn load(&mut self, r: &mut Reader, _: &Config) -> Result<()> {
+        (self.box_min, self.box_size) = ([0; 3], [1; 3]);
         let coded = r.u64()?;
         if coded > self.frames as u64 {
             return corrupt("BioMD: corrupt stream");

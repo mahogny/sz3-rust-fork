@@ -7,7 +7,7 @@
 
 use super::Encoder;
 use crate::bytes::{ByteWriter, Reader, read_varint, write_varint};
-use crate::error::{Error, Result, corrupt};
+use crate::error::{Error, Result, corrupt, with_room};
 
 pub struct SegmentedEncoder<E> {
     encoders: Vec<E>,
@@ -29,9 +29,14 @@ impl<E: Encoder + Default> SegmentedEncoder<E> {
     }
 }
 
+fn other_bins() -> Error {
+    Error::InvalidArgument("the bins differ from preprocess_encode's".into())
+}
+
 impl<E: Encoder + Default> Encoder for SegmentedEncoder<E> {
     fn preprocess_encode(&mut self, bins: &[i32], state_num: i32) {
         self.segments.clear();
+        self.sizes.clear();
         self.encoders.clear();
         self.malformed = false;
         let mut k = 0;
@@ -65,21 +70,32 @@ impl<E: Encoder + Default> Encoder for SegmentedEncoder<E> {
         }
     }
 
-    fn encode(&self, _: &[i32], out: &mut Vec<u8>) -> Result<()> {
+    fn encode(&self, bins: &[i32], out: &mut Vec<u8>) -> Result<()> {
         if self.malformed {
             return Err(Error::InvalidArgument("a segment runs past the end of the bins".into()));
         }
         let mut e = 0;
+        let mut rest = bins;
         for s in &self.segments {
+            rest = match rest.split_first() {
+                Some((&n, r)) if n as usize == s.len() && r.starts_with(s) => &r[s.len()..],
+                _ => return Err(other_bins()),
+            };
             if !s.is_empty() {
                 self.encoders[e].encode(s, out)?;
                 e += 1;
             }
         }
+        if !rest.is_empty() {
+            return Err(other_bins());
+        }
         Ok(())
     }
 
     fn load(&mut self, r: &mut Reader) -> Result<()> {
+        self.segments.clear();
+        self.sizes.clear();
+        self.encoders.clear();
         let count = r.u32()?;
         if count as usize > r.remaining() {
             return corrupt("SegmentedEncoder: more segments than bytes");
@@ -87,19 +103,21 @@ impl<E: Encoder + Default> Encoder for SegmentedEncoder<E> {
         if count > self.max_segments {
             return corrupt("SegmentedEncoder: more segments than the data has");
         }
-        self.sizes.clear();
-        self.encoders.clear();
         for _ in 0..count {
             let size = read_varint(r)?;
             if size > i32::MAX as u64 {
                 return corrupt("SegmentedEncoder: a segment length beyond INT_MAX");
             }
-            self.sizes.push(size);
             if size > 0 {
                 let mut e = E::default();
-                e.load(r)?;
+                if let Err(e) = e.load(r) {
+                    self.sizes.clear();
+                    self.encoders.clear();
+                    return Err(e);
+                }
                 self.encoders.push(e);
             }
+            self.sizes.push(size);
         }
         Ok(())
     }
@@ -114,7 +132,7 @@ impl<E: Encoder + Default> Encoder for SegmentedEncoder<E> {
         if total != n as u64 {
             return corrupt("SegmentedEncoder: the segment lengths do not add up to the bin count");
         }
-        let mut out = Vec::with_capacity(n);
+        let mut out = with_room(n)?;
         let mut e = 0;
         for &s in &self.sizes {
             out.push(s as i32);

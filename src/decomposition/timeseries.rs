@@ -147,8 +147,10 @@ impl<T: SzFloat, P: Predictor<T, 1>, Q: Quantizer<T>> Decomposition<T> for TimeS
     }
 
     fn load(&mut self, r: &mut Reader, conf: &Config) -> Result<()> {
-        self.fallback.load(r, conf.num)?;
-        self.predictor.load(r, conf.num)?;
+        let (_, points, bs) = Self::shape(conf)?;
+        let blocks = points.div_ceil(bs);
+        self.fallback.load(r, blocks)?;
+        self.predictor.load(r, blocks)?;
         self.quantizer.load(r)
     }
 

@@ -1,6 +1,6 @@
 //! Little-endian serialization, as SZ3 stores every multi-byte value.
 
-use crate::error::{Result, corrupt};
+use crate::error::{Result, corrupt, with_room};
 
 /// Appends little-endian values to a byte vector.
 pub trait ByteWriter {
@@ -48,7 +48,7 @@ impl ByteWriter for Vec<u8> {
 }
 
 /// Plain values with a fixed little-endian encoding.
-pub trait Pod: Copy + Default + Send + Sync + 'static {
+pub trait Pod: bytemuck::Zeroable + Copy + Default + Send + Sync + 'static {
     const SIZE: usize;
     fn write_le(self, out: &mut Vec<u8>);
     /// Writes into the first `SIZE` bytes of `out`.
@@ -171,9 +171,12 @@ pub fn vector2bytes(data: &[usize], bit_width: u8, out: &mut Vec<u8>) {
 
 /// Reverse of [`vector2bytes`].
 pub fn bytes2vector(r: &mut Reader, bit_width: u8, n: usize) -> Result<Vec<usize>> {
-    let total = (n * bit_width as usize).div_ceil(8);
+    let total = match n.checked_mul(bit_width as usize) {
+        Some(bits) if bit_width <= 64 => bits.div_ceil(8),
+        _ => return corrupt("array length exceeds the compressed buffer"),
+    };
     let bytes = r.take(total)?;
-    let mut out = Vec::with_capacity(n);
+    let mut out = with_room(n)?;
     for i in 0..n {
         let mut v: u64 = 0;
         for j in 0..bit_width as usize {
