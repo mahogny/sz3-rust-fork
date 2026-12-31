@@ -2,7 +2,7 @@
 
 - Format: 1
 - Upstream: SZ3 3.4.0, commit 36430a96a491484f1774ec3e256d9573cc35e410
-- Audited: 2026-12-31, 5 rounds
+- Audited: 2026-12-31, 6 rounds
 - Not covered: none known
 
 Streams are byte-identical for the same input, settings and zstd version (1.5.7), except as listed here and for
@@ -46,12 +46,15 @@ HDF5 does not tell a filter the size of its chunks, so the check relies on the f
 `cd_values`. Unreadable ones are an error. It is not possible, and a damaged or crafted file can still make HDF5 read
 past a chunk, where the settings
 
-- hold no element count, because the dataset was created without the filter. The type is then also the chunk's, and
-  streams of the library, which state none, are read as `float`
+- hold no element count, or that of one `float`, because the dataset was created without the filter. The type is then
+  also the chunk's, and streams of the library, which state none, are read as `float`
 - are those of a dataset with raw chunks, or missing
 - were altered to a readable but wrong type
 
 HDF5 itself would have to check the size that a filter returns.
+
+With the settings missing, a chunk that starts with SZ3's magic number is refused (SZ3-B032). That also refuses files
+whose raw data starts with it, such as SZ3 streams stored as opaque values, and those of SZ3-D013.
 
 ### SZ3-D006: zstd is zstd-pure-rs
 - Reason: portability
@@ -105,5 +108,13 @@ symbols.
 ### SZ3-D012: sz3 keeps a file name when an option is repeated without one
 - Reason: safety
 - Output: none
-- Upstream: `-o my.out -x` forgets `my.out` and writes to the default name, or crashes if there is none. `-z` is the same
+- Upstream: `-o my.out -x` forgets `my.out` and writes to the default name, or crashes. `-z` is the same
 - Here: writes to `my.out`
+
+### SZ3-D013: The HDF5 filter cannot be set twice without settings for the second
+- Reason: safety
+- Output: none
+- Upstream: accepted; the second does nothing. h5py does this for `dcpl=` of an SZ3 dataset with `compression=32024`
+- Here: an error when creating the dataset. Such files of the original cannot be read
+
+When reading, the second filter comes first, and looks like SZ3-B032.

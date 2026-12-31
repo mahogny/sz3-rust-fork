@@ -210,8 +210,9 @@ fn conf_from_cd(cd: &[c_uint]) -> FResult<Config> {
     Ok(conf)
 }
 
-/// Whether the list carries the SZ3 filter.
-fn filter_on_plist(plist: hid_t) -> bool {
+/// The number of settings of each SZ3 filter in the list.
+fn filters_on_plist(plist: hid_t) -> Vec<usize> {
+    let mut found = Vec::new();
     // SAFETY: plist is a property list id from HDF5; the out-pointers are valid locals.
     unsafe {
         let n = H5Pget_nfilters(plist);
@@ -230,11 +231,11 @@ fn filter_on_plist(plist: hid_t) -> bool {
                 std::ptr::null_mut(),
             );
             if id == H5Z_FILTER_SZ3 {
-                return true;
+                found.push(nelmts);
             }
         }
     }
-    false
+    found
 }
 
 /// Stores `conf` in the list's SZ3 filter, adding the filter when absent.
@@ -249,7 +250,7 @@ fn set_conf_to_h5(plist: hid_t, conf: &Config) -> FResult<()> {
     }
     // SAFETY: plist is a property list id from HDF5; cd outlives the calls.
     let ok = unsafe {
-        if filter_on_plist(plist) {
+        if !filters_on_plist(plist).is_empty() {
             // Keep the flags the filter was set with: H5Z_FLAG_OPTIONAL lets HDF5 store a chunk raw.
             let mut flags = H5Z_FLAG_MANDATORY;
             let mut none = 0usize;
@@ -278,7 +279,7 @@ fn set_conf_to_h5(plist: hid_t, conf: &Config) -> FResult<()> {
 /// The list's SZ3 `Config`; `None` when it does not carry the filter, `Some(default)` when the
 /// filter has no cd_values.
 fn conf_from_h5(plist: hid_t) -> FResult<Option<Config>> {
-    if !filter_on_plist(plist) {
+    if filters_on_plist(plist).is_empty() {
         return Ok(None);
     }
     let mut n = 0usize;
@@ -377,6 +378,11 @@ pub unsafe extern "C" fn H5Pset_sz3(
 }
 
 fn set_local_impl(dcpl: hid_t, type_id: hid_t, space: hid_t) -> FResult<()> {
+    // HDF5 gives only the first its settings. A later one without would store what the first
+    // compressed as it is, which reading cannot tell from a dataset created without the filter.
+    if filters_on_plist(dcpl).iter().skip(1).any(|&n| n == 0) {
+        return fail(Kind::PlineValue, "the SZ3 filter is set twice");
+    }
     let mut conf = conf_from_h5(dcpl)?.unwrap_or_default();
     let mut dims = [0 as hsize_t; H5S_MAX_RANK];
     // SAFETY: space is a dataspace id; dims holds H5S_MAX_RANK entries.
@@ -496,9 +502,10 @@ fn process<T: SzData>(conf: &mut Config, input: &[u8], decompress: bool) -> FRes
 /// a chunk of another size would make HDF5 read past it. Streams that SZ3's library or tools wrote carry no type.
 fn match_dataset(cd: &[c_uint], chunk: &mut Config) -> FResult<()> {
     let dataset = conf_from_cd(cd)?;
-    if dataset.num == 0 {
-        // The placeholder of a dataset created where the filter was not installed, so that
-        // set_local did not run. The chunk is all there is to go by, as in SZ3.
+    // Placeholders of a dataset created where the filter was not installed, so that set_local did not
+    // run: 0 from cdvalueHelper.py, one float from cdvalueHelper. The chunk is all there is to go by, as
+    // in SZ3. Four values are no less than one float, should the dataset have such chunks.
+    if dataset.num == 0 || (dataset.num == 1 && dataset.data_type == 0 && chunk.num >= 4) {
         return Ok(());
     }
     if dataset.num != chunk.num {
@@ -527,10 +534,10 @@ fn stored_raw(cd: &[c_uint]) -> bool {
 fn filter_impl(flags: c_uint, cd: &[c_uint], input: &[u8]) -> FResult<Option<Vec<u8>>> {
     if cd.is_empty() {
         // Special data such as strings, which are not values, is stored raw.
-        if flags & H5Z_FLAG_REVERSE != 0 && input.starts_with(&SZ3_MAGIC_NUMBER.to_le_bytes()) {
+        if input.starts_with(&SZ3_MAGIC_NUMBER.to_le_bytes()) {
             return fail(
                 Kind::PlineCallback,
-                "SZ3 HDF5 filter: a compressed chunk in a dataset without filter settings, which was created without the filter",
+                "SZ3 HDF5 filter: a compressed chunk without filter settings: the dataset was created without the filter, or has it twice",
             );
         }
         return Ok(None);
@@ -706,7 +713,13 @@ mod tests {
         let unset = [vec![version_int(SZ3_DATA_VER)], words(&b)].concat();
         let out = filter_impl(H5Z_FLAG_REVERSE, &unset, &z).unwrap().unwrap();
         assert_eq!(out.len(), input.len());
+        // and with those of cdvalueHelper
+        let out = filter_impl(H5Z_FLAG_REVERSE, &cd(&[1], 0), &z).unwrap().unwrap();
+        assert_eq!(out.len(), input.len());
+        assert!(filter_impl(H5Z_FLAG_REVERSE, &cd(&[1], 1), &z).is_err());
         assert!(filter_impl(H5Z_FLAG_REVERSE, &[], &z).is_err());
+        // not written either, as it could not be read
+        assert!(filter_impl(0, &[], &z).is_err());
         assert!(filter_impl(H5Z_FLAG_REVERSE, &[], &input).unwrap().is_none());
         // damaged, however short
         for n in [0, 15, 40, 159, 600] {

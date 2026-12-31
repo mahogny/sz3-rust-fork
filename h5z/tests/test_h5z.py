@@ -77,6 +77,20 @@ def main():
                 ok = ok and v.size > 0 and np.all(np.isfinite(v))
         check("previous-data-version-reads-back", ok)
 
+    # the filter twice, the second without settings: refused before any data is lost
+    with h5py.File(os.path.join(tmp, "twice.h5"), "w") as f:
+        v = field((40, 50), np.float32)
+        a = f.create_dataset("a", data=v, chunks=(20, 50), compression=32024,
+                             compression_opts=tuple(SZ3(absolute=1e-3).cd_values))
+        try:
+            f.create_dataset("b", data=v, dcpl=a.id.get_create_plist(), compression=32024)
+            refused = False
+        except (ValueError, OSError, RuntimeError):
+            refused = True
+        check("filter-set-twice-is-refused", refused and "b" not in f)
+        f.create_dataset("c", data=v, dcpl=a.id.get_create_plist())
+        check("creation-list-reused", np.abs(f["c"][...] - v).max() <= 1e-3)
+
     if CPP_SZ3:
         # a chunk this filter wrote, decoded by C++ SZ3
         cpath = os.path.join(tmp, "chunk.sz")
