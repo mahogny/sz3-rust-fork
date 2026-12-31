@@ -2,7 +2,7 @@
 
 - Format: 1
 - Upstream: SZ3 3.4.0, commit 36430a96a491484f1774ec3e256d9573cc35e410
-- Audited: 2026-12-31, 6 rounds
+- Audited: 2026-12-31, 7 rounds
 - Not covered: none known
 
 Streams are byte-identical for the same input, settings and zstd version (1.5.7), except as listed here and for
@@ -52,6 +52,9 @@ past a chunk, where the settings
 - were altered to a readable but wrong type
 
 HDF5 itself would have to check the size that a filter returns.
+
+Chunks of one to three values of one or two bytes are refused in datasets with the settings of `cdvalueHelper`, which
+state one `float`.
 
 With the settings missing, a chunk that starts with SZ3's magic number is refused (SZ3-B032). That also refuses files
 whose raw data starts with it, such as SZ3 streams stored as opaque values, and those of SZ3-D013.
@@ -113,10 +116,11 @@ symbols.
 
 Of repeated dimensions the last option counts. The original keeps the rest of a longer one before it, and fails.
 
-### SZ3-D013: The HDF5 filter cannot be set twice without settings for the second
+### SZ3-D013: The HDF5 filter cannot be set twice if the second is mandatory and has no settings
 - Reason: safety
-- Output: none
-- Upstream: accepted; the second does nothing. h5py does this for `dcpl=` of an SZ3 dataset with `compression=32024`
-- Here: an error when creating the dataset. Such files of the original cannot be read
+- Output: content
+- Upstream: accepted; the second does nothing
+- Here: an error when creating the dataset. If the second is optional, HDF5 leaves it out of each chunk
 
-When reading, the second filter comes first, and looks like SZ3-B032.
+h5py sets the second, optional, for `dcpl=` of an SZ3 dataset with `compression=32024`. Such files of the original
+cannot be read, unless another filter is between the two: reading starts with the second, and looks like SZ3-B032.

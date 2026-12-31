@@ -2,7 +2,8 @@
 
 `libhdf5sz3.so`: the SZ3 HDF5 filter plugin, implemented with sz3-rust. Same filter id, cd_values
 layout and chunk format as SZ3's H5Z-SZ3, so files written by either read with the other; it also
-reads files written by SZ3 3.3.2's filter, except lossy integers, which 3.3.2 coded differently.
+reads files written by SZ3 3.3.2's filter, except lossy integers, which 3.3.2 coded differently,
+`ALGO_NOPRED` and `ALGO_BIOMD`, and some data predicted by regression alone (SZ3-B031).
 `H5Pset_sz3` is exported (`include/H5Z_SZ3.h`).
 
 ```sh
@@ -24,6 +25,10 @@ from cdvalueHelper import SZ3          # tests/cdvalueHelper.py, from SZ3
 f.create_dataset("x", data=a, chunks=True, compression=32024,
                  compression_opts=tuple(SZ3("ALGO_INTERP_LORENZO", absolute=1e-3).cd_values))
 ```
+
+When creating a dataset from the creation list of another (`dcpl=`), call `h5py.h5z.filter_avail(32024)` first. HDF5 does
+not load plugins for optional filters at that point, and keeps the settings of the other dataset: if its type
+differs, the data can be lost without an error (SZ3-B033).
 
 `tests/test_h5z.py` checks round trips, SZ3's 3.3.2 fixture, the stored cd_values, and, given C++
 SZ3's `sz3` binary, that C++ SZ3 decodes this filter's chunks and this filter reads C++ chunks.

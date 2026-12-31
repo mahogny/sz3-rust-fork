@@ -2,7 +2,7 @@
 
 - Format: 1
 - Upstream: SZ3 3.4.0, commit 36430a96a491484f1774ec3e256d9573cc35e410
-- Audited: 2026-12-31, 6 rounds
+- Audited: 2026-12-31, 7 rounds
 - Not covered: the ParaView reader, which is not ported, big-endian and 32-bit targets
 
 ### SZ3-B001: ALGO_LORENZO_REG writes streams that cannot be decompressed
@@ -568,3 +568,27 @@ created without options where the filter is not installed. Chunks compressed by 
 Reproduction: such a dataset with one chunk of 30 million floats and a stream of 1000: h5py crashes (SIGBUS).
 
 Suggested fix: refuse a chunk that starts with SZ3's magic number.
+
+### SZ3-B033: HDF5 datasets created from the list of another type lose their data
+- Type: logic
+- Effect: wrong-result
+- Trigger: rare-valid-input
+- Severity: medium
+- Security: no
+- Evidence: reproduced
+- Location: tools/H5Z-SZ3/src/H5Z_SZ3.cpp, H5Z_filter_sz3_impl
+- Upstream: found in 36430a96a491; latest checked: 36430a96a491 (2026-12-31); reported: no
+- Port: reproduced
+
+The filter compresses with the type in `cd_values`, which `set_local` sets when a dataset is created. HDF5 1.14 does not
+load plugins at that point, and skips an optional filter it has not loaded. The settings are then those of the
+dataset the list came from. If a chunk has as many bytes, it is compressed as the wrong type.
+
+Reproduction: in a new process, open a file with an SZ3 dataset `a` of `float`, chunks of 1000, made by h5py. Create an
+`int32` dataset with `dcpl=a.id.get_create_plist()`, read from `a`, which loads the plugin, and write 0 to 2999 to the
+new one. They read back with errors up to 2999, and no message.
+
+The port does the same: the filter is given only `cd_values`, and cannot tell. Loading it first avoids it, in h5py with
+`h5py.h5z.filter_avail(32024)`.
+
+Suggested fix: document it; HDF5 would have to load the plugin or refuse.

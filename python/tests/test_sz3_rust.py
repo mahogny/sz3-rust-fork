@@ -115,3 +115,10 @@ def test_subclass_with_its_own_reduce():
 
     assert copy.copy(Copyable(3, 4)).dims == (3, 4)
     assert copy.deepcopy(Copyable(5)).dims == (5,)
+
+
+def test_other_than_arrays_is_a_type_error():
+    with pytest.raises(TypeError):
+        sz.decompress(b"abc", np.float32, (3,))
+    with pytest.raises(TypeError):
+        sz.verify([1.0], [1.0])

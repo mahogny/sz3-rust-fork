@@ -57,6 +57,8 @@ class sz:
     @staticmethod
     def decompress(compressed: np.ndarray, dtype, shape) -> Tuple[np.ndarray, szConfig]:
         """Decompress to an array of ``dtype`` and ``shape``. Returns (array, szConfig of the stream)."""
+        if not isinstance(compressed, np.ndarray):
+            raise TypeError(f"Compressed data must be a numpy array, got {type(compressed).__name__}")
         if compressed.dtype != np.uint8:
             raise TypeError(f"Compressed data must be uint8, got {compressed.dtype}")
         dtype = np.dtype(dtype)
@@ -71,6 +73,8 @@ class sz:
     @staticmethod
     def verify(src_data: np.ndarray, dec_data: np.ndarray) -> Tuple[float, float, float]:
         """(max absolute difference, PSNR in dB, NRMSE) of ``dec_data`` against ``src_data``."""
+        if not (isinstance(src_data, np.ndarray) and isinstance(dec_data, np.ndarray)):
+            raise TypeError("src_data and dec_data must be numpy arrays")
         if src_data.ndim != dec_data.ndim or src_data.size != dec_data.size:
             raise ValueError("Shape mismatch between src_data and dec_data")
         if src_data.dtype != dec_data.dtype:

@@ -174,7 +174,10 @@ pub unsafe extern "C" fn SZ_decompress(
         if bytes.is_null() {
             return Err("null argument".into());
         }
-        // SAFETY: the caller passes byteLength readable bytes.
+        if byte_length > isize::MAX as usize {
+            return Err("byteLength is larger than memory".into());
+        }
+        // SAFETY: the caller passes byteLength readable bytes, which a slice can hold as checked above.
         let b = unsafe { std::slice::from_raw_parts(bytes, byte_length) };
         match data_type {
             SZ_FLOAT => decompress_typed::<f32>(b, n),

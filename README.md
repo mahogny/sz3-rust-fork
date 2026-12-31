@@ -7,7 +7,7 @@ This is a fork of [jpcoding/sz3-rust](https://github.com/jpcoding/sz3-rust) by P
 port. The fork, by Johan Henriksson, follows SZ3 up to commit 36430a9 (after 3.4.0), replaces the C zstd
 library with [zstd-pure-rs](https://crates.io/crates/zstd-pure-rs), and hardens the code.
 
-* 2026-12-31: Hardening is in progress. Six of several audit rounds are done and their findings are fixed:
+* 2026-12-31: Hardening is in progress. Seven of several audit rounds are done and their findings are fixed:
   panics, long run times and memory use on damaged streams, `ALGO_LORENZO_REG` streams that could not be read
   back, integers beyond very large error bounds, and problems in the tools and bindings. OpenMP streams
   are decompressed in parallel. API: `Config::new` and `set_dims` return a `Result`.
@@ -38,7 +38,7 @@ Known bugs of SZ3 are listed in [UPSTREAM_BUGS.md](UPSTREAM_BUGS.md), difference
 | `sz3` CLI (same arguments as the C++ tool), INI config files | done |
 | `ALGO_BIOMD` (molecular dynamics) | done |
 | OpenMP-chunked streams, read and write (multithreaded, `OMP_NUM_THREADS`) | done |
-| Reading 3.3.2 streams (`HuffmanEncoderV1`); of integers only lossless ones, as 3.3.2 coded them differently; with regression alone (not the default) not all shapes, see SZ3-B031 | done |
+| Reading 3.3.2 streams (`HuffmanEncoderV1`); of integers only lossless ones, as 3.3.2 coded them differently; not ALGO_NOPRED and ALGO_BIOMD; with regression alone (not the default) not all shapes, see SZ3-B031 | done |
 | `mdz` tool, TimeSeries decomposition, Exaalt compressor, 1-D k-means | done |
 | C API ([capi](capi)), Python bindings ([python](python)), HDF5 filter ([h5z](h5z)) | done |
 

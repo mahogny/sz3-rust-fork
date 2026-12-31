@@ -77,17 +77,24 @@ def main():
                 ok = ok and v.size > 0 and np.all(np.isfinite(v))
         check("previous-data-version-reads-back", ok)
 
-    # the filter twice, the second without settings: refused before any data is lost
+    # the filter twice, the second without settings, as h5py makes it
     with h5py.File(os.path.join(tmp, "twice.h5"), "w") as f:
         v = field((40, 50), np.float32)
         a = f.create_dataset("a", data=v, chunks=(20, 50), compression=32024,
                              compression_opts=tuple(SZ3(absolute=1e-3).cd_values))
+        f.create_dataset("b", data=v, dcpl=a.id.get_create_plist(), compression=32024)
+        f.flush()
+        f["b"].id.refresh()
+        check("filter-set-twice", np.abs(f["b"][...] - v).max() <= 1e-3 and f["b"].id.get_storage_size() < v.nbytes)
+        # a mandatory one cannot be left out
+        plist = a.id.get_create_plist()
+        plist.set_filter(32024, h5py.h5z.FLAG_MANDATORY, ())
         try:
-            f.create_dataset("b", data=v, dcpl=a.id.get_create_plist(), compression=32024)
+            f.create_dataset("d", data=v, dcpl=plist)
             refused = False
         except (ValueError, OSError, RuntimeError):
             refused = True
-        check("filter-set-twice-is-refused", refused and "b" not in f)
+        check("mandatory-filter-set-twice-is-refused", refused and "d" not in f)
         f.create_dataset("c", data=v, dcpl=a.id.get_create_plist())
         check("creation-list-reused", np.abs(f["c"][...] - v).max() <= 1e-3)
 

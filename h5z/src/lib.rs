@@ -25,6 +25,7 @@ pub type hsize_t = u64;
 type H5Z_filter_t = c_int;
 
 const H5Z_CLASS_T_VERS: c_int = 1;
+const H5Z_FLAG_OPTIONAL: c_uint = 1;
 const H5Z_FLAG_MANDATORY: c_uint = 0x0000;
 const H5Z_FLAG_REVERSE: c_uint = 0x0100;
 const H5PL_TYPE_FILTER: c_int = 0;
@@ -210,8 +211,8 @@ fn conf_from_cd(cd: &[c_uint]) -> FResult<Config> {
     Ok(conf)
 }
 
-/// The number of settings of each SZ3 filter in the list.
-fn filters_on_plist(plist: hid_t) -> Vec<usize> {
+/// The flags and number of settings of each SZ3 filter in the list.
+fn filters_on_plist(plist: hid_t) -> Vec<(c_uint, usize)> {
     let mut found = Vec::new();
     // SAFETY: plist is a property list id from HDF5; the out-pointers are valid locals.
     unsafe {
@@ -231,7 +232,7 @@ fn filters_on_plist(plist: hid_t) -> Vec<usize> {
                 std::ptr::null_mut(),
             );
             if id == H5Z_FILTER_SZ3 {
-                found.push(nelmts);
+                found.push((flags, nelmts));
             }
         }
     }
@@ -379,8 +380,13 @@ pub unsafe extern "C" fn H5Pset_sz3(
 
 fn set_local_impl(dcpl: hid_t, type_id: hid_t, space: hid_t) -> FResult<()> {
     // HDF5 gives only the first its settings. A later one without would store what the first
-    // compressed as it is, which reading cannot tell from a dataset created without the filter.
-    if filters_on_plist(dcpl).iter().skip(1).any(|&n| n == 0) {
+    // compressed as it is, which reading cannot tell from a dataset created without the filter. If it
+    // is optional, HDF5 leaves it out where it fails.
+    let later = filters_on_plist(dcpl).into_iter().skip(1);
+    if later
+        .into_iter()
+        .any(|(flags, n)| n == 0 && flags & H5Z_FLAG_OPTIONAL == 0)
+    {
         return fail(Kind::PlineValue, "the SZ3 filter is set twice");
     }
     let mut conf = conf_from_h5(dcpl)?.unwrap_or_default();
@@ -504,8 +510,9 @@ fn match_dataset(cd: &[c_uint], chunk: &mut Config) -> FResult<()> {
     let dataset = conf_from_cd(cd)?;
     // Placeholders of a dataset created where the filter was not installed, so that set_local did not
     // run: 0 from cdvalueHelper.py, one float from cdvalueHelper. The chunk is all there is to go by, as
-    // in SZ3. Four values are no less than one float, should the dataset have such chunks.
-    if dataset.num == 0 || (dataset.num == 1 && dataset.data_type == 0 && chunk.num >= 4) {
+    // in SZ3. It has to be no less than one float, should the dataset have such chunks.
+    let fits = || chunk.num.saturating_mul(type_size(chunk.data_type)) >= 4;
+    if dataset.num == 0 || (dataset.num == 1 && dataset.data_type == 0 && fits()) {
         return Ok(());
     }
     if dataset.num != chunk.num {
@@ -524,11 +531,22 @@ fn match_dataset(cd: &[c_uint], chunk: &mut Config) -> FResult<()> {
     Ok(())
 }
 
-/// Whether SZ3 3.3.2 stored the dataset's chunks raw: those of fewer than 20 elements, and all
-/// chunks of types it did not support, for which it left the count at 0.
-fn stored_raw(cd: &[c_uint]) -> bool {
+/// Bytes of a value of the type with this number in SZ3.
+fn type_size(data_type: u8) -> usize {
+    match data_type {
+        2 | 3 => 1,
+        4 | 5 => 2,
+        1 | 8 | 9 => 8,
+        _ => 4,
+    }
+}
+
+/// Whether SZ3 3.3.2 stored this chunk raw: those of fewer than 20 elements, and all chunks of types
+/// it did not support, for which it left the count at 0.
+fn stored_raw(cd: &[c_uint], len: usize) -> bool {
     let has_version = cd[0] & 0xff == 0;
-    !has_version && conf_from_cd(cd).is_ok_and(|c| c.num < 20)
+    // With a version, the chunk was copied to a newer dataset.
+    conf_from_cd(cd).is_ok_and(|c| c.num < 20 && (!has_version || c.num > 0 && len == c.num * type_size(c.data_type)))
 }
 
 fn filter_impl(flags: c_uint, cd: &[c_uint], input: &[u8]) -> FResult<Option<Vec<u8>>> {
@@ -552,8 +570,8 @@ fn filter_impl(flags: c_uint, cd: &[c_uint], input: &[u8]) -> FResult<Option<Vec
             (0, 0, 0)
         };
         if magic != SZ3_MAGIC_NUMBER {
-            // Their size is not checked: a filter before SZ3 may have changed it.
-            if stored_raw(cd) {
+            // In a dataset of 3.3.2 the size is not checked: a filter before SZ3 may have changed it.
+            if stored_raw(cd, input.len()) {
                 return Ok(None);
             }
             return fail(
@@ -647,6 +665,8 @@ unsafe extern "C" fn filter(
     }));
     match r {
         Ok(Ok(n)) => n,
+        // The second of two SZ3 filters, which HDF5 leaves out for this chunk.
+        Ok(Err(_)) if cd_nelmts == 0 && flags & H5Z_FLAG_REVERSE == 0 && flags & H5Z_FLAG_OPTIONAL != 0 => 0,
         Ok(Err((k, m))) => {
             // HDF5 1.14.5+ may pause the error stack around filters; print too.
             // Not eprintln!, which panics when stderr cannot be written.
@@ -767,7 +787,11 @@ mod tests {
         assert!(raw(&cd(0), 1000)); // a type it did not support
         assert!(!raw(&cd(20), 80));
         // 3.4.0 stores none
-        assert!(!raw(&[vec![version_int(SZ3_DATA_VER)], cd(10)].concat(), 40));
+        // copied to a newer dataset: only of the exact size
+        let newer = [vec![version_int(SZ3_DATA_VER)], cd(10)].concat();
+        assert!(raw(&newer, 40));
+        assert!(!raw(&newer, 39));
+        assert!(!raw(&[vec![version_int(SZ3_DATA_VER)], cd(20)].concat(), 80));
     }
 
     #[test]
