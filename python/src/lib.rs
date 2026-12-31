@@ -3,6 +3,7 @@
 use numpy::{IntoPyArray, PyArray1, PyArrayDyn, PyArrayMethods};
 use pyo3::exceptions::{PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
+use pyo3::types::PyTuple;
 use sz3::{Config, SzData};
 
 fn err(e: sz3::Error) -> PyErr {
@@ -19,7 +20,7 @@ pub struct SzConfig {
     pub conf: Config,
 }
 
-fn dims_from(args: &Bound<'_, pyo3::types::PyTuple>) -> PyResult<Vec<usize>> {
+fn dims_from(args: &Bound<'_, PyTuple>) -> PyResult<Vec<usize>> {
     let items: Vec<Bound<'_, PyAny>> = if args.len() == 1 && args.get_item(0)?.hasattr("__iter__")? {
         args.get_item(0)?.try_iter()?.collect::<PyResult<_>>()?
     } else {
@@ -43,11 +44,13 @@ fn dims_from(args: &Bound<'_, pyo3::types::PyTuple>) -> PyResult<Vec<usize>> {
 impl SzConfig {
     #[new]
     #[pyo3(signature = (*args))]
-    fn new(args: &Bound<'_, pyo3::types::PyTuple>) -> PyResult<Self> {
+    fn new(args: &Bound<'_, PyTuple>) -> PyResult<Self> {
         let mut c = SzConfig {
             conf: Config::default(),
         };
-        if !args.is_empty() {
+        if args.is_empty() {
+            c.conf.set_dims(&[1]).map_err(err)?;
+        } else {
             c.set_dims(args)?;
         }
         Ok(c)
@@ -55,7 +58,7 @@ impl SzConfig {
 
     /// Set dimensions: a tuple/list or individual integers.
     #[pyo3(name = "setDims", signature = (*args))]
-    fn set_dims(&mut self, args: &Bound<'_, pyo3::types::PyTuple>) -> PyResult<()> {
+    fn set_dims(&mut self, args: &Bound<'_, PyTuple>) -> PyResult<()> {
         let d = dims_from(args)?;
         self.conf
             .set_dims(&d)
@@ -71,8 +74,8 @@ impl SzConfig {
     }
 
     #[getter]
-    fn dims(&self) -> Vec<usize> {
-        self.conf.dims.clone()
+    fn dims<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, &self.conf.dims)
     }
     #[getter]
     fn num_elements(&self) -> usize {
@@ -137,8 +140,9 @@ impl SzConfig {
         self.conf.openmp
     }
     #[setter]
-    fn set_openmp(&mut self, v: bool) {
-        self.conf.openmp = v;
+    fn set_openmp(&mut self, v: &Bound<'_, PyAny>) -> PyResult<()> {
+        self.conf.openmp = v.is_truthy()?;
+        Ok(())
     }
 
     fn __repr__(&self) -> String {

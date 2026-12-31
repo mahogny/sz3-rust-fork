@@ -9,6 +9,7 @@
 #![allow(non_upper_case_globals, non_camel_case_types)]
 
 use std::ffi::{CStr, c_char, c_int, c_uint, c_void};
+use std::io::Write;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use sz3::bytes::Reader;
@@ -462,7 +463,9 @@ fn process<T: SzData>(conf: &mut Config, input: &[u8], decompress: bool) -> FRes
     let err = |e: sz3::Error| (Kind::PlineCallback, e.to_string());
     if decompress {
         let (_, v) = sz3::decompress::<T>(input).map_err(err)?;
-        let mut out = Vec::with_capacity(v.len() * T::SIZE);
+        let mut out = Vec::new();
+        out.try_reserve_exact(v.len() * T::SIZE)
+            .map_err(|_| (Kind::PlineCallback, "out of memory".to_string()))?;
         for x in v {
             x.write_le(&mut out);
         }
@@ -479,6 +482,34 @@ fn process<T: SzData>(conf: &mut Config, input: &[u8], decompress: bool) -> FRes
         let cap = sz3::compress_size_bound::<T>(conf).max(T::SIZE * conf.num * 2);
         sz3::compress_with_capacity(conf, &values, cap).map_err(err)
     }
+}
+
+/// Bytes per value of a cd_values data type.
+fn type_size(data_type: u8) -> Option<usize> {
+    match data_type {
+        2 | 3 => Some(1),
+        4 | 5 => Some(2),
+        0 | 6 | 7 => Some(4),
+        1 | 8 | 9 => Some(8),
+        _ => None,
+    }
+}
+
+/// Requires a decoded chunk to have the size the dataset's cd_values give, when they give one.
+fn check_chunk_size(cd: &[c_uint], len: usize) -> FResult<()> {
+    let Ok(conf) = conf_from_cd(cd) else {
+        return Ok(());
+    };
+    let Some(size) = type_size(conf.data_type) else {
+        return Ok(());
+    };
+    if conf.num != 0 && conf.num.checked_mul(size) != Some(len) {
+        return fail(
+            Kind::PlineCallback,
+            "SZ3 HDF5 filter: the chunk does not hold as many values as the dataset's chunk shape",
+        );
+    }
+    Ok(())
 }
 
 fn filter_impl(flags: c_uint, cd: &[c_uint], input: &[u8]) -> FResult<Option<Vec<u8>>> {
@@ -498,6 +529,7 @@ fn filter_impl(flags: c_uint, cd: &[c_uint], input: &[u8]) -> FResult<Option<Vec
         if magic != SZ3_MAGIC_NUMBER {
             // 3.3.2 stored chunks of fewer than 20 elements raw, in under 20 * 8 bytes.
             if input.len() < 20 * 8 {
+                check_chunk_size(cd, input.len())?;
                 return Ok(None);
             }
             return fail(
@@ -543,6 +575,9 @@ fn filter_impl(flags: c_uint, cd: &[c_uint], input: &[u8]) -> FResult<Option<Vec
         8 => process::<u64>(&mut conf, input, decompress),
         _ => fail(Kind::PlineCallback, "SZ3 HDF5 filter: unknown datatype in cd_values"),
     }?;
+    if decompress {
+        check_chunk_size(cd, out.len())?;
+    }
     Ok(Some(out))
 }
 
@@ -583,7 +618,8 @@ unsafe extern "C" fn filter(
         Ok(Ok(n)) => n,
         Ok(Err((k, m))) => {
             // HDF5 1.14.5+ may pause the error stack around filters; print too.
-            eprintln!("{m}");
+            // Not eprintln!, which panics when stderr cannot be written.
+            let _ = writeln!(std::io::stderr(), "{m}");
             push_error(c"H5Z_filter_sz3", k, &m);
             0
         }
@@ -606,6 +642,38 @@ mod tests {
                 c_uint::from_le_bytes(w)
             })
             .collect()
+    }
+
+    #[test]
+    fn chunks_must_match_the_dataset() {
+        let cd = |dims: &[usize], data_type| {
+            let conf = Config {
+                data_type,
+                ..Config::new(dims).unwrap()
+            };
+            let mut b = Vec::new();
+            conf.save(&mut b).unwrap();
+            let mut cd = vec![version_int(SZ3_DATA_VER)];
+            cd.extend(words(&b));
+            cd
+        };
+        let input: Vec<u8> = (0..600).flat_map(|i| (i as f32).to_le_bytes()).collect();
+        let good = cd(&[20, 30], 0);
+        let z = filter_impl(0, &good, &input).unwrap().unwrap();
+        assert_eq!(
+            filter_impl(H5Z_FLAG_REVERSE, &good, &z).unwrap().unwrap().len(),
+            input.len()
+        );
+        for other in [cd(&[20, 31], 0), cd(&[20, 30], 1)] {
+            assert!(filter_impl(H5Z_FLAG_REVERSE, &other, &z).is_err());
+            // a raw 3.3.2 chunk of 10 floats
+            assert!(filter_impl(H5Z_FLAG_REVERSE, &other, &input[..40]).is_err());
+        }
+        assert!(
+            filter_impl(H5Z_FLAG_REVERSE, &cd(&[10], 0), &input[..40])
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]

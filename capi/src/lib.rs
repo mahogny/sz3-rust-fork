@@ -6,6 +6,7 @@
 //! `free_buf()` (or `free()`).
 
 use std::ffi::{c_int, c_void};
+use std::io::Write;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use sz3::config::eb;
@@ -20,26 +21,33 @@ const ABS_AND_REL: c_int = 2;
 const ABS_OR_REL: c_int = 3;
 
 /// Copies `v` into a `malloc`ed buffer.
-fn to_malloc(v: &[u8]) -> *mut u8 {
+fn to_malloc(v: &[u8]) -> Result<*mut u8, String> {
     // SAFETY: a fresh allocation of v.len() bytes (at least 1), filled before it is returned.
     unsafe {
         let p = libc::malloc(v.len().max(1)) as *mut u8;
-        if !p.is_null() {
-            std::ptr::copy_nonoverlapping(v.as_ptr(), p, v.len());
+        if p.is_null() {
+            return Err("out of memory".into());
         }
-        p
+        std::ptr::copy_nonoverlapping(v.as_ptr(), p, v.len());
+        Ok(p)
     }
+}
+
+/// Prints an error, ignoring a stderr that cannot be written: `eprintln!` would panic, which must
+/// not cross into C.
+fn report(msg: &str) {
+    let _ = writeln!(std::io::stderr(), "SZ3: {msg}");
 }
 
 fn guard<R>(null: R, f: impl FnOnce() -> Result<R, String>) -> R {
     match catch_unwind(AssertUnwindSafe(f)) {
         Ok(Ok(r)) => r,
         Ok(Err(e)) => {
-            eprintln!("SZ3: {e}");
+            report(&e);
             null
         }
         Err(_) => {
-            eprintln!("SZ3: internal error");
+            report("internal error");
             null
         }
     }
@@ -49,12 +57,27 @@ fn compress_typed<T: SzData>(conf: &Config, data: *const c_void, out_size: *mut 
     if data.is_null() || out_size.is_null() {
         return Err("null argument".into());
     }
-    // SAFETY: the caller passes conf.num values of T, as sz3c.h requires.
-    let values = unsafe { std::slice::from_raw_parts(data as *const T, conf.num) };
+    if conf.num.checked_mul(T::SIZE).is_none_or(|n| n > isize::MAX as usize) {
+        return Err("the dimensions exceed the address space".into());
+    }
+    let data = data as *const T;
+    let copy;
+    let values = if data.is_aligned() {
+        // SAFETY: the caller passes conf.num values of T, as sz3c.h requires; aligned and within
+        // isize::MAX bytes as checked above.
+        unsafe { std::slice::from_raw_parts(data, conf.num) }
+    } else {
+        let mut v = Vec::new();
+        v.try_reserve_exact(conf.num).map_err(|_| "out of memory")?;
+        // SAFETY: as above, but for alignment, which read_unaligned does not need.
+        v.extend((0..conf.num).map(|i| unsafe { data.add(i).read_unaligned() }));
+        copy = v;
+        &copy[..]
+    };
     let bytes = sz3::compress(conf, values).map_err(|e| e.to_string())?;
     // SAFETY: checked non-null above.
     unsafe { *out_size = bytes.len() };
-    Ok(to_malloc(&bytes))
+    to_malloc(&bytes)
 }
 
 /// Compresses `data` of `dataType` with dimensions `r5..r1` (r1 fastest; trailing zeros unused).
@@ -116,11 +139,12 @@ fn decompress_typed<T: SzData>(bytes: &[u8], n: usize) -> Result<*mut c_void, St
             conf.num
         ));
     }
-    let mut raw = Vec::with_capacity(n * T::SIZE);
+    let mut raw = Vec::new();
+    raw.try_reserve_exact(n * T::SIZE).map_err(|_| "out of memory")?;
     for v in out {
         v.write_le(&mut raw);
     }
-    Ok(to_malloc(&raw) as *mut c_void)
+    to_malloc(&raw).map(|p| p as *mut c_void)
 }
 
 /// Decompresses `byteLength` bytes; the dimensions must match the stream's.

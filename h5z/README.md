@@ -6,7 +6,7 @@ reads files written by SZ3 3.3.2's filter. `H5Pset_sz3` is exported (`include/H5
 
 ```sh
 cargo build --release -p sz3-h5z
-mkdir -p plugins && cp target/release/libhdf5sz3.so plugins/
+mkdir -p plugins && cp target/release/libhdf5sz3.so plugins/   # .dylib on macOS
 export HDF5_PLUGIN_PATH=$PWD/plugins
 ```
 

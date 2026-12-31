@@ -33,6 +33,20 @@ fn round_trip_and_errors() {
         // dimensions that do not match the stream
         assert!(SZ_decompress(0, cmp, size, 0, 0, 0, r2, r1 + 1).is_null());
         free_buf(dec as *mut c_void);
+        // unaligned input
+        let bytes: Vec<u8> = std::iter::repeat_n(0, 5)
+            .chain(data.iter().flat_map(|v| v.to_ne_bytes()))
+            .collect();
+        for shift in 4..6 {
+            // both hold r1 * r2 - 1 floats after the shift; at most one is aligned
+            let p = bytes.as_ptr().add(shift) as *mut c_void;
+            let z = SZ_compress_args(0, p, &mut size, 0, 1e-3, 0.0, 0.0, 0, 0, 0, 0, r1 * r2 - 1);
+            assert!(!z.is_null());
+            free_buf(z as *mut c_void);
+        }
+        // more values than an address space holds
+        let p = data.as_ptr() as *mut c_void;
+        assert!(SZ_compress_args(0, p, &mut size, 0, 1e-3, 0.0, 0.0, 0, 0, 0, 0, 1 << 61).is_null());
         free_buf(cmp as *mut c_void);
         assert!(
             SZ_compress_args(

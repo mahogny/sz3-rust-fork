@@ -43,14 +43,20 @@ class sz:
 
     @staticmethod
     def compress(data: np.ndarray, config: szConfig) -> Tuple[np.ndarray, float]:
-        """Compress ``data``; ``config`` takes its shape. Returns (uint8 array, compression ratio)."""
+        """Compress ``data``; ``config`` takes its shape. Returns (uint8 array, compression ratio).
+
+        The GIL is released meanwhile: do not modify ``data`` from another thread.
+        """
         if not isinstance(data, np.ndarray) or data.dtype not in sz._SUPPORTED_DTYPES:
             raise TypeError(
                 f"Unsupported dtype: {getattr(data, 'dtype', type(data))}. Supported: float32, float64, int32, int64"
             )
         if not isinstance(config, szConfig):
             raise TypeError(f"config must be szConfig, got {type(config)}")
-        return _pysz.compress(np.ascontiguousarray(data), config)
+        if data.ndim == 0:
+            raise ValueError("data must have at least one dimension")
+        # C-contiguous and aligned; copies only when it is not.
+        return _pysz.compress(np.require(data, requirements=["C", "A"]), config)
 
     @staticmethod
     def decompress(compressed: np.ndarray, dtype, shape) -> Tuple[np.ndarray, szConfig]:
