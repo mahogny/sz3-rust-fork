@@ -3,7 +3,7 @@ use std::marker::PhantomData;
 use super::{Decomposition, dims_array};
 use crate::blockwise::{BlockCount, Padded};
 use crate::bytes::Reader;
-use crate::config::{Config, version_int};
+use crate::config::Config;
 use crate::encoder::BinStream;
 use crate::error::{Error, Result, corrupt, zeros};
 use crate::predictor::{Kernel, LorenzoPredictor, Predictor, lorenzo_predict, past_overflow, regression_predict};
@@ -17,6 +17,8 @@ pub struct BlockwiseDecomposition<T: SzFloat, const N: usize, P, Q> {
     quantizer: Q,
     fallback: LorenzoPredictor<T, N, 1>,
     padding: usize,
+    /// Whether the data to decompress is of SZ3 3.3.2, which padded for the predictor alone.
+    padded_by_3_3_2: bool,
     _t: PhantomData<T>,
 }
 
@@ -30,8 +32,16 @@ impl<T: SzFloat, const N: usize, P: Predictor<T, N>, Q: Quantizer<T>> BlockwiseD
             quantizer,
             fallback,
             padding,
+            padded_by_3_3_2: false,
             _t: PhantomData,
         }
+    }
+
+    /// For decompressing data of SZ3 3.3.2. Not decided by the version in the configuration, which may
+    /// be left from other data.
+    pub(crate) fn of_3_3_2(mut self) -> Self {
+        self.padded_by_3_3_2 = true;
+        self
     }
 
     fn block_size(conf: &Config) -> Result<usize> {
@@ -117,7 +127,7 @@ impl<T: SzFloat, const N: usize, P: Predictor<T, N>, Q: Quantizer<T>> Decomposit
         let dims = dims_array::<N>(conf)?;
         // SZ3 3.3.2 padded for the predictor alone. With regression that is not at all, and the
         // fallback then used what lies before a row in memory: the end of another.
-        let dense = conf.sz3_data_ver < version_int("3.4.0") && self.predictor.padding() == 0;
+        let dense = self.padded_by_3_3_2 && self.predictor.padding() == 0;
         let mut padded = if dense {
             Padded::<T, N>::dense(dims)?
         } else {

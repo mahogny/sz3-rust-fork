@@ -277,6 +277,34 @@ fn modules_refuse_shapes_that_do_not_match() {
 }
 
 #[test]
+fn a_configuration_of_3_3_2_can_be_reused() {
+    let (rows, columns) = (13, 20);
+    let mut c = abs_conf(&[rows, columns], A::LORENZO_REG);
+    c.sz3_data_ver = sz3::config::version_int("3.3.2");
+    (c.lorenzo, c.lorenzo2, c.regression, c.block_size) = (false, false, true, 6);
+    let data: Vec<f32> = (0..rows * columns)
+        .map(|i| {
+            let (y, x) = ((i / columns) as f32, (i % columns) as f32);
+            500.0 + 20.0 * (0.05 * x).sin() * (0.03 * y).cos() + 0.003 * (i % 7) as f32
+        })
+        .collect();
+    for batch in [0, 7] {
+        let mut out = vec![0f32; data.len()];
+        mdz_compress_2d(c.clone(), &data, &mut out, batch, 3, &mut MdzReport::default()).unwrap();
+        assert!(near(&data, &out), "{batch}");
+    }
+    let new = || {
+        let q = sz3::quantizer::LinearQuantizer::new(1e-3, 32768);
+        let d = sz3::algo::lorenzo_regression::<f32, 2, HuffmanEncoder>(&c, q).unwrap();
+        sz3::compressor::GenericCompressor::new(d, HuffmanEncoder::new(), Zstd::default())
+    };
+    let (mut z, mut out) = (Vec::new(), vec![0f32; data.len()]);
+    new().compress(&c, &mut data.clone(), &mut z, 1 << 20).unwrap();
+    new().decompress(&c, &z, &mut out).unwrap();
+    assert!(near(&data, &out));
+}
+
+#[test]
 fn mdz_norm_counts_all_axes() {
     let data: Vec<f32> = (0..90000u32)
         .map(|i| (i % 1500) as f32 * 0.3 + (i.wrapping_mul(2654435761) >> 16) as f32 / 13107.0)

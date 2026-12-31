@@ -72,6 +72,14 @@ pub fn lorenzo_regression<T: SzFloat, const N: usize, E: Encoder + Default + 'st
     conf: &Config,
     q: Q<T>,
 ) -> Result<Box<dyn Decomposition<T>>> {
+    lorenzo_regression_of::<T, N, E>(conf, q, false)
+}
+
+fn lorenzo_regression_of<T: SzFloat, const N: usize, E: Encoder + Default + 'static>(
+    conf: &Config,
+    q: Q<T>,
+    of_3_3_2: bool,
+) -> Result<Box<dyn Decomposition<T>>> {
     let eb = conf.abs_error_bound;
     let mut preds: Vec<Box<dyn Predictor<T, N>>> = Vec::new();
     if conf.lorenzo {
@@ -98,13 +106,14 @@ pub fn lorenzo_regression<T: SzFloat, const N: usize, E: Encoder + Default + 'st
         1 => {
             // A lone predictor is used directly (statically dispatched in SZ3), not composed.
             let p = preds.pop().unwrap();
-            Box::new(BlockwiseDecomposition::<T, N, _, _>::new(conf, BoxedPredictor(p), q))
+            let d = BlockwiseDecomposition::<T, N, _, _>::new(conf, BoxedPredictor(p), q);
+            Box::new(if of_3_3_2 { d.of_3_3_2() } else { d })
         }
-        _ => Box::new(BlockwiseDecomposition::<T, N, _, _>::new(
-            conf,
-            ComposedPredictor::<T, N, E>::new(preds),
-            q,
-        )),
+        _ => {
+            let p = ComposedPredictor::<T, N, E>::new(preds);
+            let d = BlockwiseDecomposition::<T, N, _, _>::new(conf, p, q);
+            Box::new(if of_3_3_2 { d.of_3_3_2() } else { d })
+        }
     })
 }
 
@@ -162,13 +171,14 @@ pub fn compress_lorenzo_reg<T: SzFloat, const N: usize>(
     GenericCompressor::new(d, HuffmanEncoder::new(), Zstd::default()).compress(conf, data, out, cap)
 }
 
-/// `E` is the Huffman coder of the stream's data version.
+/// `E` is the Huffman coder of the stream's data version, which `conf` holds.
 pub fn decompress_lorenzo_reg<T: SzFloat, const N: usize, E: Encoder + Default + 'static>(
     conf: &Config,
     cmp: &[u8],
     out: &mut [T],
 ) -> Result<()> {
-    let d = lorenzo_regression::<T, N, E>(conf, LinearQuantizer::default())?;
+    let old = conf.sz3_data_ver < version_int("3.4.0");
+    let d = lorenzo_regression_of::<T, N, E>(conf, LinearQuantizer::default(), old)?;
     GenericCompressor::new(d, E::default(), Zstd::default()).decompress(conf, cmp, out)
 }
 

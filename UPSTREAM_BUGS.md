@@ -29,8 +29,8 @@ affected.
 3.3.2 does the same. It sometimes reads such data itself, past the end of the selections; the port and 3.4.0 refuse it.
 
 Suggested fix: take the minimum among the valid predictors only, and record a selection when all decline. The bytes of
-streams that can be decompressed today do not change, except with bounds near the largest value of the type, where data
-now stored losslessly may be coded. The original decompresses the streams the port writes.
+streams that can be decompressed today do not change, except with bounds or values near the largest one of the type,
+where data now stored losslessly may be coded. The original decompresses the streams the port writes.
 
 ### SZ3-B002: mdz reads past the end of short trajectories
 - Type: memory (CWE-125)
@@ -673,7 +673,7 @@ Suggested fix: declare the arguments `not None`.
 The second-order Lorenzo predictor of 3.4.0 is not protected from fused multiply-adds. Its factors are powers of two, so
 they matter only where a product overflows: `2 * a - b` is infinite, but not if fused. Clang on ARM fuses by default.
 Its streams then count on predictions that other builds do not get. `interp_linear1` is not wholly protected either, but
-that only matters for `double` values below 1e-307, and no bound was exceeded.
+that only matters for `double` values below 1e-307, where a bound can be exceeded by one rounding step.
 
 Reproduction: 100000 `float`, a random walk in which every fourth run of 2500 values is `-FLT_MAX`, as for missing
 data, default options, ABS 1e-3. Compressed by 3.4.0 built with `clang -O3` on an Apple Silicon Mac, and decompressed
