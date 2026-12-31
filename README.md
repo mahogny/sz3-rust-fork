@@ -7,7 +7,7 @@ This is a fork of [jpcoding/sz3-rust](https://github.com/jpcoding/sz3-rust) by P
 port. The fork, by Johan Henriksson, follows SZ3 up to commit 36430a9 (after 3.4.0), replaces the C zstd
 library with [zstd-pure-rs](https://crates.io/crates/zstd-pure-rs), and hardens the code.
 
-* 2026-12-31: Hardening is in progress. Eight of several audit rounds are done and their findings are fixed:
+* 2026-12-31: Hardening is in progress. Nine of several audit rounds are done and their findings are fixed:
   panics, long run times and memory use on damaged streams, `ALGO_LORENZO_REG` streams that could not be read
   back, integers beyond very large error bounds, and problems in the tools and bindings. OpenMP streams
   are decompressed in parallel. API: `Config::new` and `set_dims` return a `Result`.

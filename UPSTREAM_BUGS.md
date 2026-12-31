@@ -2,7 +2,7 @@
 
 - Format: 1
 - Upstream: SZ3 3.4.0, commit 36430a96a491484f1774ec3e256d9573cc35e410
-- Audited: 2026-12-31, 8 rounds
+- Audited: 2026-12-31, 9 rounds
 - Not covered: the ParaView reader, which is not ported, big-endian and 32-bit targets
 
 ### SZ3-B001: ALGO_LORENZO_REG writes streams that cannot be decompressed
@@ -664,9 +664,10 @@ Suggested fix: declare the arguments `not None`.
 - Upstream: found in 36430a96a491; latest checked: 36430a96a491 (2026-12-31); reported: no
 - Port: fixed
 
-The second-order Lorenzo predictor is the only one 3.4.0 does not protect from fused multiply-adds. Its factors are
-powers of two, so they matter only where a product overflows: `2 * a - b` is infinite, but not if fused. Clang on ARM
-fuses by default. Its streams then count on predictions that other builds do not get.
+The second-order Lorenzo predictor of 3.4.0 is not protected from fused multiply-adds. Its factors are powers of two, so
+they matter only where a product overflows: `2 * a - b` is infinite, but not if fused. Clang on ARM fuses by default.
+Its streams then count on predictions that other builds do not get. `interp_linear1` is not wholly protected either, but
+that only matters for `double` values below 1e-307, and no bound was exceeded.
 
 Reproduction: 100000 `float`, a random walk in which every fourth run of 2500 values is `-FLT_MAX`, as for missing
 data, default options, ABS 1e-3. Compressed by 3.4.0 built with `clang -O3` on an Apple Silicon Mac, and decompressed
