@@ -8,11 +8,58 @@
 //! Code lengths, capped at 32 bits, are those of a Huffman tree built in (frequency, bin) order, so
 //! every platform writes the same bytes.
 
-use std::collections::HashMap;
+use std::hash::{BuildHasher, Hasher, RandomState};
+use std::sync::OnceLock;
 
 use super::{BinStream, Encoder};
 use crate::bytes::{ByteWriter, Reader};
 use crate::error::{Error, Result, corrupt, with_room, zeros};
+
+/// By bin. The order is never used, so hashing does not show in the bytes.
+type HashMap<V> = std::collections::HashMap<u32, V, BinHash>;
+
+/// A quicker hash than the standard one, for keys that are single `u32`s. The seed keeps data from
+/// being made to collide.
+#[derive(Clone, Copy)]
+struct BinHash {
+    seed: u64,
+    state: u64,
+}
+
+impl Default for BinHash {
+    fn default() -> Self {
+        static SEED: OnceLock<u64> = OnceLock::new();
+        let seed = *SEED.get_or_init(|| RandomState::new().hash_one(0));
+        BinHash { seed, state: seed }
+    }
+}
+
+impl BuildHasher for BinHash {
+    type Hasher = Self;
+    fn build_hasher(&self) -> Self {
+        BinHash {
+            seed: self.seed,
+            state: self.seed,
+        }
+    }
+}
+
+impl Hasher for BinHash {
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.write_u32(b as u32);
+        }
+    }
+    fn write_u32(&mut self, k: u32) {
+        let m = (self.state ^ k as u64) as u128 * (self.seed | 1) as u128;
+        self.state = (m as u64) ^ (m >> 64) as u64;
+    }
+    fn finish(&self) -> u64 {
+        // both ends count: the table takes the upper and the lower bits
+        let m = self.state as u128 * 0x9e37_79b9_7f4a_7c15;
+        (m as u64) ^ (m >> 64) as u64
+    }
+}
 
 const MAX_LEN: usize = 32;
 const TABLE_BITS: u32 = 12;
@@ -49,7 +96,7 @@ pub struct HuffmanEncoder {
     count: [u64; MAX_LEN + 1],
     // encoder: (code << 8) | length, indexed by bin - offset (dense) or keyed by it (sparse)
     dense_codes: Vec<u64>,
-    sparse_codes: HashMap<u32, u64>,
+    sparse_codes: HashMap<u64>,
     dense: bool,
     // decoder
     max_len: u32,
@@ -162,7 +209,7 @@ impl Default for HuffmanEncoder {
             payload_bits: 0,
             count: [0; MAX_LEN + 1],
             dense_codes: Vec::new(),
-            sparse_codes: HashMap::new(),
+            sparse_codes: HashMap::default(),
             dense: true,
             max_len: 0,
             table_bits: 0,
@@ -632,7 +679,7 @@ impl Encoder for HuffmanEncoder {
             }
             self.dense_codes = zeros(top as usize + 1)?;
         } else {
-            let mut m: HashMap<u32, u64> = HashMap::new();
+            let mut m: HashMap<u64> = HashMap::default();
             for &b in bins {
                 m.try_reserve(1).map_err(|_| Error::OutOfMemory(m.len()))?;
                 *m.entry((b as u32).wrapping_sub(off)).or_insert(0) += 1;

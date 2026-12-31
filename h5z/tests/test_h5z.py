@@ -205,6 +205,17 @@ def main():
         check("creation-list-reused", lossy("c"))
 
     # copying cached chunks, which once wrote outside of the filter's buffer; in a process that may crash
+    # chunks that HDF5 writes when the program ends
+    values, left = field((3000,), np.float32), os.path.join(tmp, "left_open.h5")
+    np.save(os.path.join(tmp, "values.npy"), values)
+    r = subprocess.run([sys.executable, os.path.join(HERE, "exit_open.py"), left, os.path.join(tmp, "values.npy")],
+                       capture_output=True, text=True)
+    check("exit-with-open-file", r.returncode == 0 and "panicked" not in r.stderr, r.stderr[:300])
+    with h5py.File(left, "r") as f:
+        for name in ["optional", "mandatory"]:
+            err = np.max(np.abs(f[name][...] - values))
+            check(f"exit-with-open-file-{name}", 0 < err <= 1e-3, f"max error {err}")
+
     r = subprocess.run([sys.executable, os.path.join(HERE, "copy_cached.py"), os.path.join(tmp, "copy.h5")],
                        capture_output=True, text=True)
     check("copy-of-cached-chunks", r.returncode == 0, f"exit code {r.returncode} {r.stderr[-300:]}")

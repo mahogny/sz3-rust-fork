@@ -16,6 +16,7 @@ fn usage() -> ! {
     outln!("Usage: ");
     outln!("For 2D input:   mdz file_path -2 n_frames n_atoms        -r reb");
     outln!("For 3D input:   mdz file_path -3 n_frames n_atoms n_dims(x,y,z) -r reb");
+    outln!("With -a instead of -r the bound is absolute");
     outln!("Optional after the bound: batch_size method(0 VQ, 1 VQT, 2 MT, 3 LR, 4 TS, -1 auto) quant_bins");
     std::process::exit(0);
 }
@@ -47,12 +48,15 @@ fn run(argv: &[OsString]) -> Result<(), String> {
     let Some(op) = args.get(p) else { usage() };
     let bound = args.get(p + 1).and_then(|s| strtod(s)).ok_or("bad error bound")?;
     p += 2;
-    if op.as_bytes().get(1) == Some(&b'a') {
+    let name = op.trim_start_matches('-').to_lowercase();
+    if op.starts_with('-') && name.starts_with('a') {
         conf.error_bound_mode = eb::ABS;
         conf.abs_error_bound = bound;
-    } else {
+    } else if op.starts_with('-') && name.starts_with('r') {
         conf.error_bound_mode = eb::REL;
         conf.rel_error_bound = bound;
+    } else {
+        return Err(format!("unknown error bound {op}: use -a (absolute) or -r (relative)"));
     }
     let batch_size: usize = args.get(p).map_or(Ok(0), |s| s.parse()).map_err(|_| "bad batch size")?;
     let method: i32 = args

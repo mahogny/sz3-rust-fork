@@ -311,6 +311,12 @@ fn bounds_are_given_or_refused() {
         &["-M", "REL"],
         &["-M", "PSNR"],
         &["-M", "NORM", "-A", "1"],
+        &["-M", "REL", "1e-4", "-R", "1e-6"],
+        &["-M", "REL", "1e-4", "-A", "1e-6"],
+        &["-A", "1e-6"],
+        &["-c", &conf, "-R", "1e-6"],
+        &["-c", &conf, "-M", "PSNR"],
+        &["-c", &conf, "-M", "ABS", "-R", "1e-6"],
     ];
     for args in refused {
         let r = run(args);
@@ -324,16 +330,51 @@ fn bounds_are_given_or_refused() {
         &["-M", "ABS", "-A", "1e-3"],
         &["-M", "PSNR", "-S", "60"],
         &["-M", "NORM", "1"],
+        &["-c", &conf],
+        &["-c", &conf, "-A", "1e-6"],
     ];
     for args in taken {
         assert!(run(args).status.success(), "{args:?}");
     }
-    for line in ["ErrorBoundMode = VR_REL", "CmprAlgo = LOSSLESS"] {
-        std::fs::write(&conf, format!("[GlobalSettings]\n{line}\n")).unwrap();
+    // without the original, so only decompressing: the mode does not matter
+    let out = path("a.out");
+    ok(&["-f", "-s", &z, "-o", &out, "-M", "ABS_AND_REL", "1e-3"]);
+    let far = std::fs::read(&out)
+        .unwrap()
+        .chunks(4)
+        .zip(std::fs::read(INPUT).unwrap().chunks(4))
+        .any(|(a, b)| {
+            let v = |c: &[u8]| f32::from_le_bytes(c.try_into().unwrap());
+            (v(a) - v(b)).abs() > 1.1e-6
+        });
+    assert!(!far, "-A counts without -M");
+    let global = |line: &str| format!("[GlobalSettings]\n{line}\n");
+    for (text, message) in [
+        (global("ErrorBoundMode = VR_REL"), "bad value"),
+        (global("CmprAlgo = LOSSLESS"), "bad value"),
+        (global("OpenMP = maybe"), "bad value"),
+        (global("ErrorBoundMode = PSNR"), "needs a bound"),
+        ("ErrorBoundMode = ABS\n".into(), "outside of its section"),
+        (
+            "[Global Settings]\nAbsErrorBound = 1\n".into(),
+            "outside of its section",
+        ),
+    ] {
+        std::fs::write(&conf, &text).unwrap();
         let r = run(&["-c", &conf]);
         assert!(!r.status.success());
-        assert!(String::from_utf8_lossy(&r.stderr).contains("bad value"), "{line}");
+        assert!(String::from_utf8_lossy(&r.stderr).contains(message), "{text}");
     }
+    let mut c = sz3::Config::default();
+    let text = "\u{feff}[GlobalSettings]\nErrorBoundMode = rel # range\nOther = 1\n[AlgoSettings]\nLorenzo2ndOrder = Yes # on\n";
+    c.load_ini(text).unwrap();
+    assert!(c.error_bound_mode == sz3::config::eb::REL && c.lorenzo2);
+    let before = c.clone();
+    assert!(
+        c.load_ini("[GlobalSettings]\nAbsErrorBound = 5\nCmprAlgo = x\n")
+            .is_err()
+    );
+    assert!(c == before);
 }
 
 #[test]

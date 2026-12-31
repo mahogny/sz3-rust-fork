@@ -9,7 +9,7 @@ library with [zstd-pure-rs](https://crates.io/crates/zstd-pure-rs), and hardens 
 
 * 2026-12-31: Arrays above 4 GiB could be damaged without an error, because of a bug in zstd-pure-rs 0.4.0. This is
   avoided now, but such data has to be compressed again (SZ3-D015).
-* 2026-12-31: Hardening is in progress. Fourteen of several audit rounds are done and their findings are fixed:
+* 2026-12-31: Hardening is in progress. Fifteen audit rounds are done and their findings are fixed:
   panics, long run times and memory use on damaged streams, `ALGO_LORENZO_REG` streams that could not be read
   back, integers beyond very large error bounds, and problems in the tools and bindings. OpenMP streams
   are decompressed in parallel. API: `Config::new` and `set_dims` return a `Result`.

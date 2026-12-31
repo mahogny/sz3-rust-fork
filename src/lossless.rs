@@ -6,10 +6,12 @@ use crate::error::{Error, Result, corrupt, with_room, zeros};
 /// The zstd calls the codec needs, on [`zstd_pure_rs`].
 #[cfg(not(feature = "c-zstd"))]
 mod backend {
+    use std::cell::RefCell;
+
     use crate::error::{Error, Result};
     use zstd_pure_rs::prelude::{
-        ERR_getErrorName, ErrorCode, ZSTD_compress, ZSTD_compressBound, ZSTD_decompress, ZSTD_getErrorCode,
-        ZSTD_isError,
+        ERR_getErrorName, ErrorCode, ZSTD_CCtx, ZSTD_compress, ZSTD_compressBound, ZSTD_compressCCtx, ZSTD_createCCtx,
+        ZSTD_decompress, ZSTD_getErrorCode, ZSTD_isError,
     };
 
     pub fn bound(len: usize) -> usize {
@@ -30,7 +32,35 @@ mod backend {
     /// inputs become several frames, which zstd's decompressors read like one.
     const MAX_FRAME: u64 = 1 << 32;
 
+    /// Inputs up to this size share a context, whose setup would take longer than compressing them.
+    /// That of a large input would keep much memory.
+    const SMALL: usize = 1 << 18;
+    /// A context counts the bytes of all its inputs. It is replaced long before that nears the 4 GiB
+    /// of MAX_FRAME.
+    const CONTEXT_BYTES: usize = 1 << 28;
+
+    thread_local! {
+        /// With the bytes it has compressed. It is gone when HDF5 writes the chunks of files left open
+        /// at the end of the program.
+        static CONTEXT: RefCell<Option<(Box<ZSTD_CCtx>, usize)>> = const { RefCell::new(None) };
+    }
+
+    /// The bytes are those of a new context.
+    fn compress_small(dst: &mut [u8], src: &[u8], level: i32) -> Result<usize> {
+        let (mut context, used) = match CONTEXT.try_with(RefCell::take).ok().flatten() {
+            Some((c, used)) if used + src.len() <= CONTEXT_BYTES => (c, used),
+            _ => (ZSTD_createCCtx().ok_or(Error::OutOfMemory(size_of::<ZSTD_CCtx>()))?, 0),
+        };
+        // After an error it is not put back.
+        let n = check(ZSTD_compressCCtx(&mut context, dst, src, level))?;
+        let _ = CONTEXT.try_with(|c| c.replace(Some((context, used + src.len()))));
+        Ok(n)
+    }
+
     pub fn compress(dst: &mut [u8], src: &[u8], level: i32) -> Result<usize> {
+        if src.len() <= SMALL {
+            return compress_small(dst, src, level);
+        }
         if src.len() as u64 <= MAX_FRAME {
             return check(ZSTD_compress(dst, src, level));
         }
@@ -179,6 +209,42 @@ mod tests {
         stream.extend_from_slice(&frames[..n]);
         assert_eq!(Zstd::default().decompress(&stream, data.len()).unwrap(), data);
         assert!(backend::compress_frames(&mut frames[..n - 1], &data, 3, 70_000).is_err());
+    }
+
+    /// Small inputs share a context, which must not show in the bytes.
+    #[cfg(not(feature = "c-zstd"))]
+    #[test]
+    fn small_inputs_do_not_depend_on_those_before() {
+        let mut state = 1u64;
+        let mut random = |n: u64| {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (state >> 33) % n
+        };
+        for _ in 0..2000 {
+            let bits = 1 + random(16);
+            let (len, symbols, period) = (random(1 << bits), 1 + random(256), 1 + random(3000));
+            let mut data: Vec<u8> = Vec::new();
+            for i in 0..len {
+                let repeated = i >= period && random(8) != 0;
+                data.push(if repeated {
+                    data[(i - period) as usize]
+                } else {
+                    random(symbols) as u8
+                });
+            }
+            let level = [1, 3, 3, 3, 7][random(5) as usize];
+            let mut shared = vec![0; backend::bound(data.len())];
+            let n = backend::compress(&mut shared, &data, level).unwrap();
+            let mut fresh = vec![0; shared.len()];
+            let m = zstd_pure_rs::prelude::ZSTD_compress(&mut fresh, &data, level);
+            assert!(shared[..n] == fresh[..m]);
+            // an error in between
+            if n > 20 && random(4) == 0 {
+                assert!(backend::compress(&mut shared[..n - 1], &data, level).is_err());
+            }
+        }
     }
 
     #[test]

@@ -10,7 +10,7 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use sz3::bytes::ByteWriter;
-use sz3::config::{EB_MAP, SZ3_DATA_VER, SZ3_VERSION, eb, fmt_g_prec, match_enum, strtod};
+use sz3::config::{EB_MAP, SZ3_DATA_VER, SZ3_VERSION, eb, enum_to_string, fmt_g_prec, match_enum, strtod};
 use sz3::{Config, SzData, compress, decompress_with, stats};
 
 fn usage() -> ! {
@@ -264,7 +264,7 @@ fn parse_args(argv: &[OsString]) -> Result<Args, String> {
     }
     if !a.compression && !a.decompression {
         return Err(
-            "nothing to do: specify compression (-i with -z/-o and an error bound) or decompression (-s/-x)".into(),
+            "nothing to do: specify compression (-i with -z/-o, and an error bound with -M or -c) or decompression (-s/-x)".into(),
         );
     }
     Ok(a)
@@ -387,6 +387,63 @@ fn run(argv: &[OsString]) -> Result<(), String> {
     process(&a)
 }
 
+/// Marks a bound that neither the command line nor the configuration file gave.
+const UNSET: f64 = f64::from_bits(0x7ff8_0000_dead_beef);
+
+/// Sets the error bound mode and its bounds, after the configuration file was read into `conf`. No
+/// bound that was given is left out, and no default taken in its place, without an error.
+fn set_bounds(a: &Args, conf: &mut Config) -> Result<(), String> {
+    if let Some(mode) = &a.eb_mode {
+        match_enum(mode, EB_MAP, &mut conf.error_bound_mode);
+        if mode == "VR_REL" {
+            conf.error_bound_mode = eb::REL;
+        }
+    }
+    let mode = enum_to_string(conf.error_bound_mode, EB_MAP);
+    let (abs, rel) = (0, 1);
+    let used = match conf.error_bound_mode {
+        eb::ABS => &[abs][..],
+        eb::REL => &[rel],
+        eb::PSNR => &[2],
+        eb::L2NORM => &[3],
+        eb::ABS_AND_REL | eb::ABS_OR_REL => &[abs, rel],
+        _ => return Err("wrong error bound mode setting by using the option '-M'".into()),
+    };
+    let options = ["-A", "-R", "-S", "-N"];
+    let mut given = [a.abs, a.rel, a.psnr, a.norm];
+    if let Some(v) = a.eb {
+        let &[i] = used else {
+            return Err(format!("{mode} takes two bounds: give them with -A and -R"));
+        };
+        if given[i].replace(v).is_some() {
+            return Err(format!("two error bounds: after -M and with {}", options[i]));
+        }
+    }
+    let defaults = Config::default();
+    let bounds = [
+        (&mut conf.abs_error_bound, defaults.abs_error_bound),
+        (&mut conf.rel_error_bound, defaults.rel_error_bound),
+        (&mut conf.psnr_error_bound, defaults.psnr_error_bound),
+        (&mut conf.l2norm_error_bound, defaults.l2norm_error_bound),
+    ];
+    for (i, (bound, default)) in bounds.into_iter().enumerate() {
+        let option = options[i];
+        if given[i].is_some() && !used.contains(&i) {
+            return Err(format!("the error bound mode {mode} does not use the bound {option}"));
+        }
+        if let Some(v) = given[i] {
+            *bound = v;
+        } else if bound.to_bits() == UNSET.to_bits() {
+            // A file that says nothing of bounds means ABS 1e-3, as sz3.config documents.
+            if used.contains(&i) && (a.eb_mode.is_some() || conf.error_bound_mode != eb::ABS) {
+                return Err(format!("the error bound mode {mode} needs a bound: {option}"));
+            }
+            *bound = default;
+        }
+    }
+    Ok(())
+}
+
 fn process(a: &Args) -> Result<(), String> {
     // -1 nx / -2 nx ny / ...: the fastest dimension comes first on the command line.
     let rev: Vec<usize> = a.dims.iter().rev().copied().collect();
@@ -396,55 +453,15 @@ fn process(a: &Args) -> Result<(), String> {
     } else {
         Config::new(&rev).map_err(|e| e.to_string())?
     };
-    if a.compression
-        && let Some(p) = &a.con_path
-    {
-        conf.load_cfg(p).map_err(|e| e.to_string())?;
-    }
-    if let Some(mode) = &a.eb_mode {
-        if let Some(v) = a.rel {
-            conf.rel_error_bound = v;
+    if a.compression {
+        conf.abs_error_bound = UNSET;
+        conf.rel_error_bound = UNSET;
+        conf.psnr_error_bound = UNSET;
+        conf.l2norm_error_bound = UNSET;
+        if let Some(p) = &a.con_path {
+            conf.load_cfg(p).map_err(|e| e.to_string())?;
         }
-        if let Some(v) = a.abs {
-            conf.abs_error_bound = v;
-        }
-        if let Some(v) = a.psnr {
-            conf.psnr_error_bound = v;
-        }
-        if let Some(v) = a.norm {
-            conf.l2norm_error_bound = v;
-        }
-        match_enum(mode, EB_MAP, &mut conf.error_bound_mode);
-        if mode == "VR_REL" {
-            conf.error_bound_mode = eb::REL;
-        }
-        let v = a.eb;
-        // Without a bound the defaults would count, 1e-3 or 0, which nobody asked for.
-        let missing = |given: Option<f64>, option: &str| {
-            if given.is_none() && v.is_none() && a.con_path.is_none() && a.compression {
-                return Err(format!("the error bound mode {mode} needs a bound: {option}"));
-            }
-            Ok(())
-        };
-        match conf.error_bound_mode {
-            eb::ABS => missing(a.abs, "-A")?,
-            eb::REL => missing(a.rel, "-R")?,
-            eb::PSNR => missing(a.psnr, "-S")?,
-            eb::L2NORM => missing(a.norm, "-N")?,
-            _ if v.is_some() => return Err(format!("{mode} takes two bounds: give them with -A and -R")),
-            _ => {
-                missing(a.abs, "-A")?;
-                missing(a.rel, "-R")?;
-            }
-        }
-        match conf.error_bound_mode {
-            eb::ABS => conf.abs_error_bound = v.unwrap_or(conf.abs_error_bound),
-            eb::REL => conf.rel_error_bound = v.unwrap_or(conf.rel_error_bound),
-            eb::PSNR => conf.psnr_error_bound = v.unwrap_or(conf.psnr_error_bound),
-            eb::L2NORM => conf.l2norm_error_bound = v.unwrap_or(conf.l2norm_error_bound),
-            eb::ABS_AND_REL | eb::ABS_OR_REL => {}
-            _ => return Err("wrong error bound mode setting by using the option '-M'".into()),
-        }
+        set_bounds(a, &mut conf)?;
     }
     let mut cmp = None;
     if a.compression {

@@ -88,6 +88,28 @@ pub fn enum_to_string(value: u8, table: &[(&'static str, u8)]) -> &'static str {
     table.iter().find(|e| e.1 == value).map(|e| e.0).unwrap_or("")
 }
 
+/// The keys [`Config::load_ini`] reads.
+const INI_KEYS: &[&str] = &[
+    "cmpralgo",
+    "errorboundmode",
+    "abserrorbound",
+    "relerrorbound",
+    "psnrerrorbound",
+    "l2normerrorbound",
+    "openmp",
+    "lorenzo",
+    "lorenzo2ndorder",
+    "regression",
+    "regression2ndorder",
+    "interpolationalgo",
+    "interpolationdirection",
+    "blocksize",
+    "quantizationbintotal",
+    "interpolationanchorstride",
+    "interpolationalpha",
+    "interpolationbeta",
+];
+
 /// SZ3's `Config`: data shape, algorithm and error bound, and module settings.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
@@ -329,11 +351,21 @@ impl Config {
         Ok(())
     }
 
-    /// Reads settings from INI text (`[GlobalSettings]`, `[AlgoSettings]`). Unknown keys are left out;
-    /// unknown names of algorithms and error bound modes are an error.
+    /// Reads settings from INI text (`[GlobalSettings]`, `[AlgoSettings]`). Unknown keys are left out.
+    /// Known ones outside of their section are an error, and so are unknown names of algorithms, error
+    /// bound modes and interpolations.
+    /// After an error the configuration is as it was.
     pub fn load_ini(&mut self, content: &str) -> Result<()> {
+        let mut conf = self.clone();
+        conf.read_ini(content)?;
+        *self = conf;
+        Ok(())
+    }
+
+    fn read_ini(&mut self, content: &str) -> Result<()> {
         let mut section = String::new();
-        let parse_bool = |s: &str| matches!(s.to_lowercase().as_str(), "true" | "1" | "yes" | "on");
+        // some editors put a byte order mark at the start
+        let content = content.strip_prefix('\u{feff}').unwrap_or(content);
         let num_err = |k: &str, v: &str| Error::InvalidArgument(format!("bad value for {k}: {v}"));
         for line in content.lines() {
             let line = trim(line);
@@ -350,11 +382,18 @@ impl Config {
             let (key, value) = (trim(key).to_lowercase(), trim(value));
             let f = |v: &str| stod(v).ok_or_else(|| num_err(&key, v));
             let i = |v: &str| stoi(v).ok_or_else(|| num_err(&key, v));
+            // Numbers may be followed by a comment, so names may too.
+            let word = trim(value.split('#').next().unwrap_or(""));
+            let parse_bool = |_: &str| match word.to_lowercase().as_str() {
+                "true" | "1" | "yes" | "on" => Ok(true),
+                "false" | "0" | "no" | "off" => Ok(false),
+                _ => Err(num_err(&key, value)),
+            };
             let named = |table: &[(&str, u8)], out: &mut u8| {
-                if !table.iter().any(|(k, _)| k.eq_ignore_ascii_case(value)) {
+                if !table.iter().any(|(k, _)| k.eq_ignore_ascii_case(word)) {
                     return Err(num_err(&key, value));
                 }
-                match_enum(value, table, out);
+                match_enum(word, table, out);
                 Ok(())
             };
             match (section.to_lowercase().as_str(), key.as_str()) {
@@ -364,11 +403,11 @@ impl Config {
                 ("globalsettings", "relerrorbound") => self.rel_error_bound = f(value)?,
                 ("globalsettings", "psnrerrorbound") => self.psnr_error_bound = f(value)?,
                 ("globalsettings", "l2normerrorbound") => self.l2norm_error_bound = f(value)?,
-                ("globalsettings", "openmp") => self.openmp = parse_bool(value),
-                ("algosettings", "lorenzo") => self.lorenzo = parse_bool(value),
-                ("algosettings", "lorenzo2ndorder") => self.lorenzo2 = parse_bool(value),
-                ("algosettings", "regression") => self.regression = parse_bool(value),
-                ("algosettings", "regression2ndorder") => self.regression2 = parse_bool(value),
+                ("globalsettings", "openmp") => self.openmp = parse_bool(value)?,
+                ("algosettings", "lorenzo") => self.lorenzo = parse_bool(value)?,
+                ("algosettings", "lorenzo2ndorder") => self.lorenzo2 = parse_bool(value)?,
+                ("algosettings", "regression") => self.regression = parse_bool(value)?,
+                ("algosettings", "regression2ndorder") => self.regression2 = parse_bool(value)?,
                 ("algosettings", "interpolationalgo") => named(INTERP_ALGO_MAP, &mut self.interp_algo)?,
                 ("algosettings", "interpolationdirection") => self.interp_direction = i(value)? as u8,
                 ("algosettings", "blocksize") => self.block_size = i(value)?,
@@ -376,6 +415,9 @@ impl Config {
                 ("algosettings", "interpolationanchorstride") => self.interp_anchor_stride = i(value)?,
                 ("algosettings", "interpolationalpha") => self.interp_alpha = f(value)?,
                 ("algosettings", "interpolationbeta") => self.interp_beta = f(value)?,
+                (_, k) if INI_KEYS.contains(&k) => {
+                    return Err(Error::InvalidArgument(format!("{k} stands outside of its section")));
+                }
                 _ => {}
             }
         }

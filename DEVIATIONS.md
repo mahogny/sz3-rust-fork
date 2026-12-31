@@ -29,8 +29,9 @@ Only the choice of levels is affected, and with it the ratio, by less than 1% in
 - Here: an error
 
 `mdz` also refuses dimensions and batch sizes such as `5x`, which SZ3 reads as 5, and a batch size of -1. `sz3 -I 64x`
-is refused too. Error bounds may be followed by other text, as in SZ3. So are modes without a bound (SZ3-B044) and
-unknown names in a configuration file (SZ3-B045).
+is refused too. Error bounds may be followed by other text, as in SZ3. Also refused
+are error bound modes without a bound, bounds that the mode does not use (SZ3-B044), and unknown names in a
+configuration file (SZ3-B045).
 
 ### SZ3-D004: A quantbin_cnt of INT_MIN wraps
 - Reason: portability

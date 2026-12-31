@@ -830,9 +830,11 @@ number is read and dropped. A mode without any bound is accepted too. The defaul
 the others.
 
 Reproduction: 100000 `float`, a random walk, `-M ABS_OR_REL 1e-5`: the largest error is 1e-3, and the exit code 0. The
-same with `-M ABS_OR_REL -R 1e-5`. `-M PSNR` compresses for a PSNR of 0, with errors of 56.
+same with `-M ABS_OR_REL -R 1e-5`. `-M PSNR` compresses for a PSNR of 0, with errors of 56. `-c sz3.config -A 1e-6`
+ignores `-A`, which the help says overwrites the file, as there is no `-M`. `mdz -A 1e-3` takes the bound as relative.
 
-Suggested fix: refuse a number after these two modes, and modes whose bounds come neither from an option nor from `-c`.
+Suggested fix: refuse a number after these two modes, modes whose bounds come neither from an option nor from the
+configuration file, and bounds that the mode does not use. Apply `-A`, `-R`, `-S` and `-N` without `-M` too.
 
 ### SZ3-B045: Unknown names in a configuration file are ignored
 - Type: validation
@@ -847,5 +849,7 @@ Suggested fix: refuse a number after these two modes, and modes whose bounds com
 
 `match_enum` leaves the value as it was if no name matches. `ErrorBoundMode = VR_REL` with `RelErrorBound = 1e-6` then
 compresses with ABS 1e-3, with no message, though `sz3 -M` knows that name. The same goes for misspelt algorithms.
+Booleans that are not known, such as `Yes # on`, count as false, and settings outside of their section are ignored, also
+those of the first one if the file starts with a byte order mark.
 
 Suggested fix: throw, as for numbers that cannot be read.
