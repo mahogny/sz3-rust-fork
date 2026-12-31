@@ -360,7 +360,7 @@ Suggested fix: pass chunks without SZ3's magic number through when `cd_values` a
 - Severity: low
 - Security: no
 - Evidence: read
-- Location: include/SZ3/utils/KmeansUtil.hpp:364, get_cluster
+- Location: include/SZ3/utils/KmeansUtil.hpp:364, get_cluster, and include/SZ3/compressor/specialized/SZExaaltCompressor.hpp
 - Upstream: found in 36430a96a491; latest checked: 36430a96a491 (2026-12-31); reported: no
 - Port: fixed
 
@@ -456,6 +456,8 @@ and the `std::length_error` is not caught.
 
 Reproduction: a random walk of 10000 frames of 3 atoms: `mdz walk.f32 -3 10000 3 3 -r 1e-3`; or 2 frames of 24 atoms
 with `-r 1e-6 1 4`.
+
+The port reports a slightly better ratio than SZ3 for some tiny data, as zstd uses the larger buffer.
 
 Suggested fix: add a constant to the size.
 

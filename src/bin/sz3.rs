@@ -270,12 +270,6 @@ fn parse_args(argv: &[OsString]) -> Result<Args, String> {
     Ok(a)
 }
 
-/// Reads all whole values of a file; as in C++, bytes after the last one are ignored.
-fn read_values<T: SzData>(path: &Path) -> Result<Vec<T>, String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    Ok(bytes.chunks_exact(T::SIZE).map(T::read_le).collect())
-}
-
 fn write_values<T: SzData + std::fmt::Display>(path: &Path, v: &[T], binary: bool) -> Result<(), String> {
     let err = |e: std::io::Error| format!("cannot write {}: {e}", path.display());
     let mut f = std::fs::File::create(path).map_err(err)?;
@@ -308,15 +302,7 @@ fn fmt_text<T: SzData + std::fmt::Display>(x: &T) -> String {
 /// Returns the compressed data if it was not written to a file.
 fn run_compress<T: SzData>(a: &Args, conf: &Config) -> Result<Option<Vec<u8>>, String> {
     let inp = Path::new(a.in_path.as_deref().unwrap());
-    let data = read_values::<T>(inp)?;
-    if data.len() != conf.num {
-        return Err(format!(
-            "{}: {} values, but the dimensions need {}",
-            inp.display(),
-            data.len(),
-            conf.num
-        ));
-    }
+    let data = common::read_values::<T>(inp, conf.num, true)?;
     let t = Instant::now();
     let bytes = compress(conf, &data).map_err(|e| e.to_string())?;
     let secs = t.elapsed().as_secs_f64();
@@ -363,13 +349,10 @@ fn run_decompress<T: SzData + std::fmt::Display>(
     // Before writing, as the output may replace the original.
     let ori = a
         .print_cmp_results
-        .then(|| read_values::<T>(Path::new(a.in_path.as_deref().unwrap())));
+        .then(|| common::read_values::<T>(Path::new(a.in_path.as_deref().unwrap()), dec.len(), true));
     write_values(out, &dec, a.binary_output)?;
     if let Some(ori) = ori {
         let ori = ori?;
-        if ori.len() != dec.len() {
-            return Err("the original data has a different number of values".into());
-        }
         out!("{}", stats::verify(&ori, &dec).report());
     }
     outln!(

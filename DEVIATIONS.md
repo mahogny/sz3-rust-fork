@@ -28,7 +28,8 @@ Only the choice of levels is affected, and with it the ratio, by less than 1% in
 - Upstream: `sz3 -M ABS abc` reads the bound as 0 and stores the data losslessly
 - Here: an error
 
-`mdz` also refuses a batch size of `5x`, which SZ3 reads as 5. Error bounds may be followed by other text, as in SZ3.
+`mdz` also refuses dimensions and batch sizes such as `5x`, which SZ3 reads as 5, and a batch size of -1. `sz3 -I 64x`
+is refused too. Error bounds may be followed by other text, as in SZ3.
 
 ### SZ3-D004: A quantbin_cnt of INT_MIN wraps
 - Reason: portability

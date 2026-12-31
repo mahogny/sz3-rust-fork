@@ -68,16 +68,7 @@ fn run(argv: &[OsString]) -> Result<(), String> {
         .map_or(Ok(1024), |s| s.parse())
         .map_err(|_| "bad bin count")?;
 
-    let bytes = std::fs::read(Path::new(&argv[1])).map_err(|e| format!("cannot read {}: {e}", args[1]))?;
-    if bytes.len() / 4 < conf.num {
-        return Err(format!("{}: fewer than {} floats", args[1], conf.num));
-    }
-    let input: Vec<f32> = bytes[..conf.num * 4]
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|c| f32::from_le_bytes(*c))
-        .collect();
+    let input: Vec<f32> = common::read_values(Path::new(&argv[1]), conf.num, false)?;
     let mut dec = vec![0f32; conf.num];
     let mut report = MdzReport::default();
     if conf.dims.len() == 2 {
@@ -89,7 +80,7 @@ fn run(argv: &[OsString]) -> Result<(), String> {
     for (a, b, m) in &report.batches {
         outln!("From {a} to {b} , Compressor = {}", COMPRESSOR_NAMES[*m]);
     }
-    let ratio = (conf.num as f32 * 4.0) / report.compressed_size as f32;
+    let ratio = (conf.num as f64 * 4.0 / report.compressed_size as f64) as f32;
     outln!(
         "\nBatch={}\nCompression ratio={ratio:.3}\nCompression time={:.3}\nDecompression time={:.3}",
         if batch_size == 0 { dims[0] } else { batch_size },

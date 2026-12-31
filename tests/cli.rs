@@ -246,3 +246,27 @@ fn statistics_are_right_when_the_output_replaces_the_input() {
     assert!(out.status.success(), "{text}");
     assert!(!text.contains("PSNR = inf"), "{text}");
 }
+
+/// Endless input: reading stops at what the dimensions need.
+#[cfg(unix)]
+#[test]
+fn input_is_not_read_beyond_the_dimensions() {
+    let out = sz3(&[
+        "-f",
+        "-1",
+        "300",
+        "-M",
+        "ABS",
+        "1",
+        "-i",
+        "/dev/zero",
+        "-z",
+        "/dev/null",
+    ]);
+    assert!(!out.status.success());
+    let out = Command::new(env!("CARGO_BIN_EXE_mdz"))
+        .args(["/dev/zero", "-2", "10", "300", "-a", "1e-3"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+}
