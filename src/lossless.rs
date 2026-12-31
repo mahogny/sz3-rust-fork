@@ -3,6 +3,63 @@
 use crate::bytes::ByteWriter;
 use crate::error::{Error, Result, corrupt};
 
+/// The zstd calls the codec needs, on [`zstd_pure_rs`].
+#[cfg(not(feature = "c-zstd"))]
+mod backend {
+    use crate::error::{Error, Result};
+    use zstd_pure_rs::prelude::{
+        ERR_getErrorName, ErrorCode, ZSTD_compress, ZSTD_compressBound, ZSTD_decompress, ZSTD_getErrorCode,
+        ZSTD_isError,
+    };
+
+    pub fn bound(len: usize) -> usize {
+        ZSTD_compressBound(len)
+    }
+
+    fn check(code: usize) -> Result<usize> {
+        if !ZSTD_isError(code) {
+            Ok(code)
+        } else if ZSTD_getErrorCode(code) == ErrorCode::DstSizeTooSmall {
+            Err(Error::BufferTooSmall)
+        } else {
+            Err(Error::Lossless(ERR_getErrorName(code).to_string()))
+        }
+    }
+
+    pub fn compress(dst: &mut [u8], src: &[u8], level: i32) -> Result<usize> {
+        check(ZSTD_compress(dst, src, level))
+    }
+
+    pub fn decompress(dst: &mut [u8], src: &[u8]) -> Result<usize> {
+        check(ZSTD_decompress(dst, src))
+    }
+}
+
+/// The same calls on the C library, to compare the two.
+#[cfg(feature = "c-zstd")]
+mod backend {
+    use crate::error::{Error, Result};
+
+    pub fn bound(len: usize) -> usize {
+        zstd_safe::compress_bound(len)
+    }
+
+    fn check(r: zstd_safe::SafeResult) -> Result<usize> {
+        r.map_err(|code| match zstd_safe::get_error_name(code) {
+            m if m.contains("too small") => Error::BufferTooSmall,
+            m => Error::Lossless(m.to_string()),
+        })
+    }
+
+    pub fn compress(dst: &mut [u8], src: &[u8], level: i32) -> Result<usize> {
+        check(zstd_safe::compress(dst, src, level))
+    }
+
+    pub fn decompress(dst: &mut [u8], src: &[u8]) -> Result<usize> {
+        check(zstd_safe::decompress(dst, src))
+    }
+}
+
 /// SZ3's `LosslessInterface`.
 pub trait Lossless {
     /// Compresses `src`, appending to `out`. Fails with [`Error::BufferTooSmall`] when the result
@@ -26,7 +83,7 @@ impl Default for Zstd {
 
 impl Zstd {
     pub fn compress_bound(len: usize) -> usize {
-        zstd_safe::compress_bound(len)
+        backend::bound(len)
     }
 }
 
@@ -37,17 +94,12 @@ impl Lossless for Zstd {
         }
         // zstd gets exactly the capacity SZ3 gives it: with less than its bound it may give up
         // where unbounded compression would just fit.
-        let frame_cap = (cap - 8).min(zstd_safe::compress_bound(src.len()));
+        let frame_cap = (cap - 8).min(backend::bound(src.len()));
         let mut frame = vec![0u8; frame_cap];
-        match zstd_safe::compress(&mut frame[..], src, self.level) {
-            Ok(n) => {
-                out.put_u64(src.len() as u64);
-                out.extend_from_slice(&frame[..n]);
-                Ok(n + 8)
-            }
-            Err(code) if zstd_safe::get_error_name(code).contains("too small") => Err(Error::BufferTooSmall),
-            Err(code) => Err(Error::Lossless(zstd_safe::get_error_name(code).to_string())),
-        }
+        let n = backend::compress(&mut frame, src, self.level)?;
+        out.put_u64(src.len() as u64);
+        out.extend_from_slice(&frame[..n]);
+        Ok(n + 8)
     }
 
     fn decompress(&self, src: &[u8], max_len: usize) -> Result<Vec<u8>> {
@@ -59,11 +111,18 @@ impl Lossless for Zstd {
             return corrupt("lossless: declared decompressed size exceeds the allowed capacity");
         }
         let len = len as usize;
-        let mut out: Vec<u8> = Vec::with_capacity(len);
-        match zstd_safe::decompress(&mut out, &src[8..]) {
+        // Probe fallibly, then take zeroed pages: `len` comes from the stream.
+        Vec::<u8>::new()
+            .try_reserve_exact(len)
+            .map_err(|_| Error::Corrupt(format!("lossless: cannot allocate {len} bytes")))?;
+        let mut out = vec![0u8; len];
+        match backend::decompress(&mut out, &src[8..]) {
             Ok(n) if n == len => Ok(out),
-            Ok(_) => corrupt("lossless: stream does not decompress to the size it declares"),
-            Err(code) => Err(Error::Lossless(zstd_safe::get_error_name(code).to_string())),
+            // Too small a buffer here means the frame holds more than its header declares.
+            Ok(_) | Err(Error::BufferTooSmall) => {
+                corrupt("lossless: stream does not decompress to the size it declares")
+            }
+            Err(e) => Err(e),
         }
     }
 }

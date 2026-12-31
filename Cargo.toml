@@ -4,7 +4,12 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-zstd-safe = { version = "7", features = ["std"] }
+zstd-pure-rs = "0.4.0"
+zstd-safe = { version = "7", features = ["std"], optional = true }
+
+[features]
+# Parity testing only: compress and decompress with the C zstd library instead of zstd-pure-rs.
+c-zstd = ["dep:zstd-safe"]
 
 [profile.release]
 debug = "line-tables-only"
