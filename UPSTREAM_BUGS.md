@@ -2,7 +2,7 @@
 
 - Format: 1
 - Upstream: SZ3 3.4.0, commit 36430a96a491484f1774ec3e256d9573cc35e410
-- Audited: 2026-12-31, 14 rounds
+- Audited: 2026-12-31, 15 rounds
 - Not covered: the ParaView reader, which is not ported, big-endian and 32-bit targets
 
 ### SZ3-B001: ALGO_LORENZO_REG writes streams that cannot be decompressed

@@ -82,7 +82,7 @@ struct Multi {
 
 const MULTI_BITS: u32 = 12;
 /// With fewer bins, making the table of [`Multi`] takes longer than it saves.
-const MULTI_MIN_BINS: usize = 4096;
+const MULTI_MIN_BINS: usize = 8192;
 
 #[derive(Clone)]
 pub struct HuffmanEncoder {
@@ -477,15 +477,29 @@ impl HuffmanEncoder {
         let idx = self.base[l] + ((w >> (32 - len)) - self.first[l]);
         Ok((self.sorted[idx as usize], len))
     }
-}
 
-impl HuffmanEncoder {
-    /// Decodes `out.len()` symbols from bit `pos` of `p`; returns the position after them.
+    /// Decodes `out.len()` symbols from the bit `pos` on and returns the bit after them.
+    fn decode_at(&self, p: &[u8], out: &mut [i32], pos: u64) -> Result<u64> {
+        match (self.count[1] != 0, self.multi.is_some()) {
+            (true, true) => self.decode_payload::<true, true>(p, out, pos),
+            (true, false) => self.decode_payload::<true, false>(p, out, pos),
+            (false, true) => self.decode_payload::<false, true>(p, out, pos),
+            (false, false) => self.decode_payload::<false, false>(p, out, pos),
+        }
+    }
+
+    /// As [`Self::decode_at`], which picks the variant.
     ///
     /// While 8 bytes remain, one big-endian load feeds several symbols. With `ZERO_RUNS` (a
     /// one-bit code exists), a byte of zeros is a run of that code's symbol, and a byte of ones a
-    /// run of the second one-bit symbol when there are two; such runs are filled in bulk.
-    fn decode_payload<const ZERO_RUNS: bool>(&self, p: &[u8], out: &mut [i32], mut pos: u64) -> Result<u64> {
+    /// run of the second one-bit symbol when there are two; such runs are filled in bulk. With `MULTI`
+    /// (`self.multi` exists), other lookups give up to three symbols.
+    fn decode_payload<const ZERO_RUNS: bool, const MULTI: bool>(
+        &self,
+        p: &[u8],
+        out: &mut [i32],
+        mut pos: u64,
+    ) -> Result<u64> {
         let n = out.len();
         let nbytes = p.len();
         let tb = self.table_bits;
@@ -499,7 +513,7 @@ impl HuffmanEncoder {
         // a lookup reads MULTI_BITS bits and a code may be ml long; both must be loaded
         let need = ml.max(MULTI_BITS);
         let mut i = 0usize;
-        while !multi.is_empty() && i + 3 <= n && (pos >> 3) as usize + 8 <= nbytes {
+        while i + 3 <= n && (pos >> 3) as usize + 8 <= nbytes {
             let byte = (pos >> 3) as usize;
             let mut acc = u64::from_be_bytes(p[byte..byte + 8].try_into().unwrap()) << (pos & 7);
             let start = 64 - (pos & 7) as u32;
@@ -516,6 +530,17 @@ impl HuffmanEncoder {
                     len = run as u32;
                     acc = if len < 64 { acc << len } else { 0 };
                     i += run;
+                } else if !MULTI {
+                    let e = table[(acc >> (64 - tb)) as usize];
+                    let s;
+                    (s, len) = if e.len != 0 {
+                        (e.sym, e.len as u32)
+                    } else {
+                        self.decode_long(acc)?
+                    };
+                    out[i] = s;
+                    i += 1;
+                    acc <<= len;
                 } else {
                     let m = multi[(acc >> (64 - MULTI_BITS)) as usize];
                     if m.count != 0 {
@@ -826,11 +851,7 @@ impl Encoder for HuffmanEncoder {
             return corrupt("Huffman: payload does not match the value count");
         }
         let mut out = zeros::<i32>(n)?;
-        let pos = if self.count[1] != 0 {
-            self.decode_payload::<true>(p, &mut out, 0)?
-        } else {
-            self.decode_payload::<false>(p, &mut out, 0)?
-        };
+        let pos = self.decode_at(p, &mut out, 0)?;
         if pos != bits {
             return corrupt("Huffman: payload length does not match its codes");
         }
@@ -866,17 +887,12 @@ impl Encoder for HuffmanEncoder {
         if n == 0 && bits != 0 {
             return corrupt("Huffman: payload length does not match its codes");
         }
-        let zero_runs = self.count[1] != 0;
         let mut pos = 0u64;
         let mut left = n;
         Ok(BinStream::new(
             n,
             Box::new(move |out: &mut [i32]| {
-                pos = if zero_runs {
-                    self.decode_payload::<true>(p, out, pos)?
-                } else {
-                    self.decode_payload::<false>(p, out, pos)?
-                };
+                pos = self.decode_at(p, out, pos)?;
                 left -= out.len();
                 if left == 0 && pos != bits {
                     return corrupt("Huffman: payload length does not match its codes");

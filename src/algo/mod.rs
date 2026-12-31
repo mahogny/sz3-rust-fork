@@ -67,7 +67,8 @@ pub fn decompress_nopred<T: SzFloat>(conf: &Config, cmp: &[u8], out: &mut [T]) -
 // ---------------------------------------------------------------- Lorenzo + regression
 
 /// The blockwise decomposition for `ALGO_LORENZO_REG`: one predictor, or a composed one choosing
-/// per block among the enabled predictors.
+/// per block among the enabled predictors. Streams of SZ3 3.3.2 with regression alone were padded
+/// otherwise; [`decompress_lorenzo_reg`] reads them.
 pub fn lorenzo_regression<T: SzFloat, const N: usize, E: Encoder + Default + 'static>(
     conf: &Config,
     q: Q<T>,

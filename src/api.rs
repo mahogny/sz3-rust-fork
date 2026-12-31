@@ -376,6 +376,7 @@ pub fn compress_omp<F: SzFloat>(
     for (_, b) in &chunks {
         out.put_u64(b.len() as u64);
     }
+    out.try_reserve(total).map_err(|_| Error::OutOfMemory(total))?;
     for (_, b) in &chunks {
         out.extend_from_slice(b);
     }

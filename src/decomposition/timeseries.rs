@@ -62,7 +62,9 @@ impl<T: SzFloat, P: Predictor<T, 1>, Q: Quantizer<T>> Decomposition<T> for TimeS
             for j in 0..points {
                 bins.push(self.quantizer.quantize_and_overwrite(&mut data[j], ts0[j]));
             }
-            data[..points].to_vec()
+            let mut first = with_room(points)?;
+            first.extend_from_slice(&data[..points]);
+            first
         } else {
             // SZ3 pads for the predictor alone; the fallback's reach is covered too, which only
             // differs where SZ3 would read before its buffer.
