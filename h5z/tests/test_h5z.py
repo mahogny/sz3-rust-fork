@@ -89,6 +89,29 @@ def main():
     with h5py.File(old, "r") as f:
         check("raw-chunks-of-3.3.2-can-be-changed", ok and all(np.array_equal(f[k][...], v) for k in "ab"))
 
+    # the same with the settings of 3.3.2's C++ cdvalueHelper, which count one value
+    helper = os.path.join(tmp, "helper.h5")
+    shutil.copy(os.path.join(HERE, "data", "bool_3.3.2_helper.h5"), helper)
+    w = np.arange(1000) % 3 == 0
+    # in a process of its own: HDF5 crashes after a mandatory filter failed
+    change = """if 1:
+        import os, sys
+        sys.setdlopenflags(os.RTLD_NOW | os.RTLD_GLOBAL)
+        import h5py
+        h5py.h5z.filter_avail(32024)
+        with h5py.File(sys.argv[1], "a") as f:
+            for k in "cs":
+                f[k][0] = False
+                f.copy(k, k + "2")
+        """
+    r = subprocess.run([sys.executable, "-c", change, helper], capture_output=True, text=True)
+    w[0] = False
+    ok = r.returncode == 0
+    if ok:
+        with h5py.File(helper, "r") as f:
+            ok = all(np.array_equal(f[k][...], w) for k in ("c", "s", "c2", "s2"))
+    check("raw-chunks-of-3.3.2-helper-can-be-changed", ok, f"exit code {r.returncode} {r.stderr[-300:]}")
+
     # an optional one: HDF5 has to mark the raw chunks, or SZ3's filter could not read them
     # created without the plugin, so that the settings of 3.3.2 stay
     make = """if 1:

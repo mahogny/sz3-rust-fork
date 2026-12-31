@@ -6,7 +6,7 @@ use crate::bytes::Reader;
 use crate::config::{Config, version_int};
 use crate::encoder::BinStream;
 use crate::error::{Error, Result, corrupt, zeros};
-use crate::predictor::{Kernel, LorenzoPredictor, Predictor, lorenzo_predict, lorenzo2_fused, regression_predict};
+use crate::predictor::{Kernel, LorenzoPredictor, Predictor, lorenzo_predict, past_overflow, regression_predict};
 use crate::quantizer::Quantizer;
 use crate::types::SzFloat;
 
@@ -153,12 +153,8 @@ impl<T: SzFloat, const N: usize, P: Predictor<T, N>, Q: Quantizer<T>> Decomposit
                 }
                 (Kernel::Lorenzo2, Some((q, unpred, ui))) => {
                     block.for_each_while(|pos, _| {
-                        let mut pred = lorenzo_predict::<T, N, 2>(buf, pos, &ds);
-                        // SZ3 built with fused multiply-adds, also 3.4.0, goes past the overflow here.
-                        // Other builds then code the value as unpredictable, whatever the prediction.
-                        if !pred.is_finite() {
-                            pred = lorenzo2_fused::<T, N>(buf, pos, &ds);
-                        }
+                        let pred = lorenzo_predict::<T, N, 2>(buf, pos, &ds);
+                        let pred = past_overflow(pred, || Kernel::Lorenzo2, buf, pos, &ds);
                         match q.recover(pred, bins[k], unpred, ui) {
                             Ok(v) => buf[pos] = v,
                             Err(e) => err = Err(e),
@@ -186,6 +182,7 @@ impl<T: SzFloat, const N: usize, P: Predictor<T, N>, Q: Quantizer<T>> Decomposit
                 let q = &mut self.quantizer;
                 block.for_each_while(|pos, idx| {
                     let pred = p.predict(buf, pos, idx, &ds);
+                    let pred = past_overflow(pred, || p.kernel(), buf, pos, &ds);
                     match q.recover(pred, bins[k]) {
                         Ok(v) => buf[pos] = v,
                         Err(e) => err = Err(e),

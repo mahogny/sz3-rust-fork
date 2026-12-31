@@ -628,6 +628,28 @@ fn overflowing_lorenzo_predictions_of_fused_builds() {
 }
 
 #[test]
+fn overflowing_time_series_predictions_of_fused_builds() {
+    use sz3::compressor::GenericCompressor;
+    use sz3::decomposition::TimeSeriesDecomposition;
+    use sz3::encoder::HuffmanEncoder;
+    use sz3::predictor::LorenzoPredictor;
+    use sz3::quantizer::LinearQuantizer;
+    let z = include_bytes!("data/streams/3.4.0-fused/time_series.zst");
+    let c = abs_conf(&[2, 2000], A::LORENZO_REG);
+    let predictor = LorenzoPredictor::<f32, 1, 2>::new(1e-3);
+    let series = TimeSeriesDecomposition::new(&c, predictor, LinearQuantizer::new(1e-3, 32768), None);
+    let mut out = vec![0f32; 4000];
+    GenericCompressor::new(series, HuffmanEncoder::new(), Zstd::default())
+        .decompress(&c, z, &mut out)
+        .unwrap();
+    for (i, v) in out.into_iter().enumerate() {
+        let missing = (i / 100) % 3 == 1;
+        let x = if missing { -f32::MAX } else { (i as f32 * 0.05).sin() };
+        assert!((x as f64 - v as f64).abs() <= 1e-3, "{i}: {x} {v}");
+    }
+}
+
+#[test]
 fn small_streams_claiming_many_values_fail_early_when_fused() {
     let z = include_bytes!("data/streams/3.3.2/fused_interp.sz");
     let payload = u64::from_le_bytes(z[8..16].try_into().unwrap()) as usize;
@@ -682,6 +704,49 @@ fn regression_decompresses_what_it_just_compressed() {
             data.iter().zip(&back).all(|(a, b)| (a - b).abs() <= 1.001e-3),
             "array {k}"
         );
+    }
+}
+
+#[test]
+fn regression_compresses_after_loading() {
+    use sz3::decomposition::BlockwiseDecomposition;
+    use sz3::predictor::RegressionPredictor;
+    use sz3::quantizer::LinearQuantizer;
+    let mut c = abs_conf(&[12, 12], A::LORENZO_REG);
+    c.block_size = 6;
+    let array = |k: usize| -> Vec<f32> {
+        let value = |i: usize| (100 * k) as f32 + (i % 12) as f32 * 0.5 * k as f32 + (i / 12) as f32 * 0.25;
+        (0..144).map(value).collect()
+    };
+    let new = || {
+        let regression = RegressionPredictor::<f32, 2>::new(6, 1e-3);
+        BlockwiseDecomposition::<f32, 2, _, _>::new(&c, regression, LinearQuantizer::new(1e-3, 32768))
+    };
+    let mut first = new();
+    let a = first.compress(&c, &mut array(1)).unwrap();
+    let mut saved = Vec::new();
+    first.save(&mut saved).unwrap();
+    // the loaded array decompressed before the next is compressed, or after
+    for before in [true, false] {
+        let mut d = new();
+        let check = |d: &mut BlockwiseDecomposition<_, 2, _, _>, bins: &[i32], k: usize| {
+            let mut back = vec![0f32; 144];
+            d.decompress(&c, bins, &mut back).unwrap();
+            let near = array(k).iter().zip(&back).all(|(a, b)| (a - b).abs() <= 1.001e-3);
+            assert!(near, "array {k}, {before}");
+        };
+        // the second time with what the first left behind
+        for _ in 0..2 {
+            d.load(&mut Reader::new(&saved), &c).unwrap();
+            if before {
+                check(&mut d, &a, 1);
+            }
+            let b = d.compress(&c, &mut array(3)).unwrap();
+            if !before {
+                check(&mut d, &a, 1);
+            }
+            check(&mut d, &b, 3);
+        }
     }
 }
 

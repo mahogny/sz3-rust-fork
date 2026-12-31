@@ -43,8 +43,10 @@ Also:
   refused, unless the algorithm is `ALGO_LOSSLESS`. Files that exist can be read.
 - A chunk that is written again is decompressed and compressed once more, and can then exceed the bound. So can the copy
   of a dataset that is open (`H5Ocopy`, `f.copy`).
-- Datasets of SZ3 3.3.2 can be changed, but 3.3.2 does not read the new chunks. Below 20 values it returns garbage for
-  them without an error. SZ3 3.4.0 does the same.
+- Datasets of SZ3 3.3.2 can be changed, but 3.3.2 does not read the new chunks, except those it would store
+  uncompressed too: of less than 20 values, or of a type it did not support.
+- HDF5 does not load the plugin when writing to an existing dataset. New chunks are then stored uncompressed, or refused
+  if the filter is mandatory. Call `h5py.h5z.filter_avail(32024)` first, or read from the dataset.
 - HDF5 1.14.6 can crash when copying an open dataset that has fletcher32, gzip or shuffle after SZ3, also with another
   compressor instead of SZ3. Open the file again and copy by name (SZ3-B039).
 - SZ3 has no checksum: add fletcher32 after it to detect damaged chunks.

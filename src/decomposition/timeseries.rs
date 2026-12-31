@@ -9,7 +9,7 @@ use crate::blockwise::{BlockCount, Padded};
 use crate::bytes::Reader;
 use crate::config::Config;
 use crate::error::{Error, Result, corrupt};
-use crate::predictor::{LorenzoPredictor, Predictor};
+use crate::predictor::{LorenzoPredictor, Predictor, past_overflow};
 use crate::quantizer::Quantizer;
 use crate::types::SzFloat;
 
@@ -127,6 +127,7 @@ impl<T: SzFloat, P: Predictor<T, 1>, Q: Quantizer<T>> Decomposition<T> for TimeS
                 let mut err = Ok(());
                 block.for_each(|pos, idx| {
                     let pred = p.predict(buf, pos, idx, &block.strides);
+                    let pred = past_overflow(pred, || p.kernel(), buf, pos, &block.strides);
                     match q.recover(pred, bins[k]) {
                         Ok(v) => buf[pos] = v,
                         Err(e) => err = Err(e),

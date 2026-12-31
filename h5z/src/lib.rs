@@ -673,13 +673,20 @@ fn filter_impl(flags: c_uint, cd: &[c_uint], input: &[u8]) -> FResult<Option<Vec
         c
     } else {
         let mut c = conf_from_cd(cd)?;
-        // A dataset of 3.3.2 of a type it did not support, whose chunks are raw (see stored_raw).
-        // One that starts like a stream could not be read, and fails below. So does an optional filter:
-        // HDF5 then stores the chunk raw and marks it as such, which SZ3's filter can read too.
+        // Chunks that 3.3.2 stored raw (see stored_raw) stay raw. The count is also below 20 for types it
+        // did not support: 0 or 1, whatever the chunk holds, so its bytes must not be taken for values.
+        // One that starts like a stream could not be read, and is not let through.
         let no_version = cd[0] & 0xff != 0;
-        let mandatory = flags & H5Z_FLAG_OPTIONAL == 0;
-        if mandatory && no_version && c.num == 0 && !input.starts_with(&SZ3_MAGIC_NUMBER.to_le_bytes()) {
-            return Ok(None);
+        if no_version && c.num < 20 && !input.starts_with(&SZ3_MAGIC_NUMBER.to_le_bytes()) {
+            // SZ3's filter reads raw chunks of less than 160 bytes. For larger ones an optional filter
+            // fails: HDF5 then marks the chunk as raw.
+            if flags & H5Z_FLAG_OPTIONAL == 0 || input.len() < 160 {
+                return Ok(None);
+            }
+            return fail(
+                Kind::PlineCallback,
+                "SZ3 HDF5 filter: the dataset has settings of SZ3 3.3.2 without a chunk shape: the chunk is stored uncompressed",
+            );
         }
         // As in SZ3's filter: HDF5 writes one chunk at a time, and files should not depend on the
         // number of cores.
@@ -865,6 +872,16 @@ mod tests {
         assert!(raw(&cd(10), 300)); // resized by another filter
         assert!(raw(&cd(0), 1000)); // a type it did not support
         assert!(!raw(&cd(20), 80));
+        // written the same way
+        let write = |flags, cd: &[c_uint], n: usize| filter_impl(flags, cd, &input[..n]);
+        for n in [4, 40, 159] {
+            assert!(matches!(write(H5Z_FLAG_MANDATORY, &cd(1), n), Ok(None)));
+            assert!(matches!(write(H5Z_FLAG_OPTIONAL, &cd(1), n), Ok(None)));
+        }
+        assert!(matches!(write(H5Z_FLAG_MANDATORY, &cd(1), 1000), Ok(None)));
+        assert!(write(H5Z_FLAG_OPTIONAL, &cd(1), 1000).is_err());
+        assert!(matches!(write(H5Z_FLAG_MANDATORY, &cd(10), 40), Ok(None)));
+        assert!(matches!(write(H5Z_FLAG_MANDATORY, &cd(20), 80), Ok(Some(_))));
         // 3.4.0 stores none
         // a compressed chunk of the raw size whose magic number is damaged
         let mut damaged = [0u8; 40];

@@ -2,7 +2,7 @@
 
 - Format: 1
 - Upstream: SZ3 3.4.0, commit 36430a96a491484f1774ec3e256d9573cc35e410
-- Audited: 2026-12-31, 11 rounds
+- Audited: 2026-12-31, 12 rounds
 - Not covered: none known
 
 Streams are byte-identical for the same input, settings and zstd version (1.5.7), except as listed here and for
@@ -66,7 +66,7 @@ whose raw data starts with it, such as SZ3 streams stored as opaque values, and 
 - Upstream: links the C library, by default the 1.5.6 it bundles
 - Here: zstd-pure-rs, which writes the bytes of 1.5.7
 
-With 1.5.6, SZ3's streams can differ by a few bytes. Both read each other's. Some damaged frames that the C library
+With 1.5.6, SZ3's streams differ, and are about 1% larger in one case. Both read each other's. Some damaged frames that the C library
 decodes to something are refused.
 
 ### SZ3-D007: The number of threads is not that of an OpenMP runtime
@@ -143,3 +143,12 @@ changes the first bytes of the chunk: reading starts with the second, and looks 
 zstd-pure-rs 0.4.0 writes wrong data for what follows the first 4 GiB of its input, without an error. The limit applies
 to what SZ3 passes to zstd, which is about the size of the data at most, or of a chunk with OpenMP. SZ3 reads such
 streams. Streams of this size written before 2026-12-31 may be damaged beyond repair: compress the data again.
+
+### SZ3-D016: Side information of several arrays in one stream is refused
+- Reason: safety
+- Output: none
+- Upstream: accepted, if one object compressed several arrays before `save`
+- Here: `load` gives an error, as there are more coefficients or predictor selections than blocks
+
+The limit protects from damaged streams (SZ3-B004). It only concerns those who use the predictors directly: the API and
+the tools write one array per stream.

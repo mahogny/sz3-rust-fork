@@ -5,7 +5,7 @@ mod lorenzo;
 mod regression;
 
 pub use composed::ComposedPredictor;
-pub(crate) use lorenzo::lorenzo2_fused;
+use lorenzo::lorenzo2_fused;
 pub use lorenzo::{LorenzoPredictor, lorenzo_predict};
 pub use regression::{RegressionPredictor, regression_predict};
 
@@ -26,6 +26,24 @@ pub enum Kernel<T> {
     Regression([T; 5]),
     /// Only `predict` knows.
     Generic,
+}
+
+/// The prediction for decompressing the value at `pos`, given that of a predictor with this kernel.
+///
+/// SZ3 built with fused multiply-adds, also 3.4.0, goes past an overflow in second-order Lorenzo
+/// prediction. Other builds then code the value as unpredictable, whatever the prediction.
+#[inline(always)]
+pub(crate) fn past_overflow<T: SzFloat, const N: usize>(
+    pred: T,
+    kernel: impl FnOnce() -> Kernel<T>,
+    data: &[T],
+    pos: usize,
+    strides: &[usize; N],
+) -> T {
+    if !pred.is_finite() && matches!(kernel(), Kernel::Lorenzo2) {
+        return lorenzo2_fused(data, pos, strides);
+    }
+    pred
 }
 
 /// Predicts each value of a block from its already-reconstructed neighbours.

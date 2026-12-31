@@ -18,6 +18,8 @@ pub struct RegressionPredictor<T: SzFloat, const N: usize, E = HuffmanEncoder> {
     current_coeffs: [T; 5],
     /// Of the last block decompressed. `current_coeffs` may be those of one compressed since.
     decoded_coeffs: [T; 5],
+    /// Whether `prev_coeffs` still has to be found among the coefficients loaded.
+    loaded: bool,
     _encoder: PhantomData<E>,
 }
 
@@ -31,8 +33,23 @@ impl<T: SzFloat, const N: usize, E: Encoder + Default> RegressionPredictor<T, N,
             prev_coeffs: [T::ZERO; 5],
             current_coeffs: [T::ZERO; 5],
             decoded_coeffs: [T::ZERO; 5],
+            loaded: false,
             _encoder: PhantomData,
         }
+    }
+
+    /// The last coefficients of `coeff_bins`. Damaged ones give an error when decompressing.
+    fn last_coeffs(&self) -> [T; 5] {
+        let mut liner = self.quantizer_liner.clone();
+        let mut independent = self.quantizer_independent.clone();
+        let mut c = self.decoded_coeffs;
+        for bins in self.coeff_bins[self.coeff_index..].chunks_exact(N + 1) {
+            for (i, &b) in bins.iter().enumerate() {
+                let q = if i < N { &mut liner } else { &mut independent };
+                c[i] = q.recover(c[i], b).unwrap_or(T::ZERO);
+            }
+        }
+        c
     }
 }
 
@@ -69,6 +86,10 @@ impl<T: SzFloat, const N: usize, E: Encoder + Default> Predictor<T, N> for Regre
     }
 
     fn precompress_block_commit(&mut self) {
+        // The new coefficients follow those loaded.
+        if std::mem::take(&mut self.loaded) {
+            self.prev_coeffs = self.last_coeffs();
+        }
         for i in 0..N {
             let b = self
                 .quantizer_liner
@@ -141,6 +162,7 @@ impl<T: SzFloat, const N: usize, E: Encoder + Default> Predictor<T, N> for Regre
         self.coeff_bins.clear();
         self.coeff_index = 0;
         self.decoded_coeffs = [T::ZERO; 5];
+        self.loaded = true;
         if n > 0 {
             self.quantizer_independent.load(r)?;
             self.quantizer_liner.load(r)?;

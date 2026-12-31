@@ -2,7 +2,7 @@
 
 - Format: 1
 - Upstream: SZ3 3.4.0, commit 36430a96a491484f1774ec3e256d9573cc35e410
-- Audited: 2026-12-31, 11 rounds
+- Audited: 2026-12-31, 12 rounds
 - Not covered: the ParaView reader, which is not ported, big-endian and 32-bit targets
 
 ### SZ3-B001: ALGO_LORENZO_REG writes streams that cannot be decompressed
@@ -782,6 +782,8 @@ it.
 Reproduction: `BlockwiseDecomposition` with it alone, 12 x 12 `float` `100 + .5 x + .25 y`, blocks of 6, bound 1e-3;
 `compress`, then `decompress` with the same object. The largest error is 3.75, with no message.
 
-The same happens when one object compresses and decompresses several arrays in turn, with errors up to 9.5.
+The same happens when one object compresses and decompresses several arrays in turn, or compresses after `load`, with
+errors up to 11.25.
 
-Suggested fix: keep those of the last block decompressed apart from those of compression, starting with 0.
+Suggested fix: keep those of the last block decompressed apart from those of compression, starting with 0. After `load`,
+compression has to go on from the last coefficients loaded.
