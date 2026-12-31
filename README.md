@@ -3,9 +3,17 @@
 A Rust port of [SZ3](https://github.com/szcompressor/SZ3), the modular error-bounded lossy
 compressor for scientific data.
 
+This is a fork of [jpcoding/sz3-rust](https://github.com/jpcoding/sz3-rust) by Pu Jiao, who wrote the
+port. The fork, by Johan Henriksson, follows SZ3 up to commit 36430a9 (3.4.1), replaces the C zstd
+library with [zstd-pure-rs](https://crates.io/crates/zstd-pure-rs), and hardens the code.
+
+* 2026-12-31: Hardening is in progress. The first audit found bugs that are not all fixed yet, including
+  panics on some damaged streams, so do not rely on this version for untrusted data.
+
 * **Same modular design.** The pipeline is built from SZ3's modules as Rust traits —
   `Decomposition` (`Predictor` + `Quantizer`) → `Encoder` → `Lossless` — composed by
-  `GenericCompressor`. Everything above zstd is native Rust.
+  `GenericCompressor`. No C code: zstd is
+  [zstd-pure-rs](https://crates.io/crates/zstd-pure-rs).
 * **Byte-compatible with SZ3 3.4.0.** Streams written by this port decode with C++ SZ3 and vice
   versa, and for the same input and settings the compressed bytes are identical (given the same
   zstd version). See [Verification](#verification).
@@ -27,7 +35,7 @@ compressor for scientific data.
 | OpenMP-chunked streams, read and write (multithreaded, `OMP_NUM_THREADS`) | done |
 | Reading 3.3.2 streams (`HuffmanEncoderV1`) | done |
 | `mdz` tool, TimeSeries decomposition, Exaalt compressor, 1-D k-means | done |
-| C API, Python bindings, HDF5 filter | planned |
+| C API ([capi](capi)), Python bindings ([python](python)), HDF5 filter ([h5z](h5z)) | done |
 
 See [PLAN.md](PLAN.md) for the roadmap.
 
@@ -84,7 +92,7 @@ other's stream to the same values. `scripts/realdata.py` does the same on SDRBen
 (Hurricane, NYX, CESM, SCALE) and reports ratio and speed.
 
 Byte-identical output needs both builds on the same zstd version: build C++ SZ3 with
-`-DSZ3_USE_BUNDLED_ZSTD=OFF` against the zstd the `zstd-sys` crate bundles (1.5.7). With
+`-DSZ3_USE_BUNDLED_ZSTD=OFF` against zstd 1.5.7, whose output zstd-pure-rs reproduces. With
 different zstd versions the streams still cross-decode.
 
 ```sh
@@ -120,3 +128,6 @@ H5Z-SZ3 in both directions. See [h5z/README.md](h5z/README.md).
 ## License
 
 The same as the original SZ3, which this is a translation of; see [LICENSE](LICENSE).
+
+This product includes software produced by UChicago Argonne, LLC under Contract No. DE-AC02-06CH11357
+with the Department of Energy.
