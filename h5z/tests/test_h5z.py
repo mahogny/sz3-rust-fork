@@ -5,6 +5,7 @@ usage: HDF5_PLUGIN_PATH=<dir with libhdf5sz3.so> python test_h5z.py [cpp sz3 bin
 With the C++ sz3 CLI given, chunks written by this filter are decoded by C++ SZ3, and a chunk
 compressed by C++ SZ3 is read through this filter.
 """
+import hashlib
 import os
 import shutil
 import subprocess
@@ -34,6 +35,11 @@ def field(shape, dtype, scale=1.0):
     g = np.meshgrid(*[np.linspace(0, 1, s) for s in shape], indexing="ij")
     f = sum(np.sin((3 + k) * np.pi * x) for k, x in enumerate(g)) + np.random.default_rng(1).normal(0, 0.01, shape)
     return (f * scale).astype(dtype)
+
+
+def limits(t):
+    """The least and largest integer that SZ3 takes: doubles hold no larger ones exactly."""
+    return max(np.iinfo(t).min, 1 - 2**53), min(np.iinfo(t).max, 2**53 - 1)
 
 
 def main():
@@ -69,14 +75,40 @@ def main():
         chunk = ds.id.read_direct_chunk((0, 0, 0))[1]
     check("chunk-is-sz3-stream", chunk[:4] == (0xF342F310).to_bytes(4, "little"))
 
+    # all types: values at their limits, and SZ3's number of the type in the settings
+    types = ("f4", "f8", "u1", "i1", "u2", "i2", "u4", "i4", "u8", "i8")
+    with h5py.File(os.path.join(tmp, "types.h5"), "w") as f:
+        for t in types:
+            v = np.abs(field((50, 60), "f8", 40)).astype("i1").astype(t)
+            if t[0] != "f":
+                v[0, :2] = limits(t)
+            for algo in "ALGO_INTERP_LORENZO", "ALGO_LOSSLESS":
+                f.create_dataset(t + algo, data=v, chunks=(25, 60), compression=32024,
+                                 compression_opts=tuple(SZ3(algo, absolute=1).cd_values))
+    with h5py.File(os.path.join(tmp, "types.h5"), "r") as f:
+        base = f["f4ALGO_INTERP_LORENZO"].id.get_create_plist().get_filter(0)[2]
+        for number, t in enumerate(types):
+            v = np.abs(field((50, 60), "f8", 40)).astype("i1").astype(t)
+            if t[0] != "f":
+                v[0, :2] = limits(t)
+            lossy, exact = f[t + "ALGO_INTERP_LORENZO"], f[t + "ALGO_LOSSLESS"][...]
+            got = lossy[...]
+            # without overflow: the larger minus the smaller
+            worst = (np.maximum(got, v).astype("O") - np.minimum(got, v).astype("O")).max()
+            _, flags, cd, _ = lossy.id.get_create_plist().get_filter(0)
+            other = [a ^ b for a, b in zip(cd, base) if a != b]
+            # not left raw
+            coded = [f[t + a].id.get_chunk_info(0).filter_mask == 0 for a in ("ALGO_INTERP_LORENZO", "ALGO_LOSSLESS")]
+            named = other == [] if number == 0 else len(other) == 1 and other[0] in [number << s for s in (0, 8, 16, 24)]
+            check(f"type-{t}", worst <= 1 and np.array_equal(exact, v) and named and flags == 1 and coded == [True, True],
+                  f"error {worst}, settings differ by {other}, flags {flags}, coded {coded}")
+
     # SZ3's fixture, written by the 3.3.2 filter
     with h5py.File(os.path.join(HERE, "data", "sz3_data_3.3.2.h5"), "r") as f:
-        ok = True
-        for k in f:
-            if isinstance(f[k], h5py.Dataset):
-                v = f[k][...]
-                ok = ok and v.size > 0 and np.all(np.isfinite(v))
-        check("previous-data-version-reads-back", ok)
+        # as 3.3.2 and C++ 3.4.0 read it
+        digest = hashlib.sha256(f["ds"][...].tobytes()).hexdigest()
+        ok = digest.startswith("9344cbde7be0dc41") or os.environ.get("SZ3_FUSED") == "1"
+        check("previous-data-version-reads-back", ok, digest)
 
     # a mandatory filter on a type 3.3.2 stored raw: change it, and copy it from the cache
     old = os.path.join(tmp, "old.h5")

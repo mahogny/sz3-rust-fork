@@ -63,7 +63,7 @@ impl<T: SzFloat, const N: usize, E: Encoder + Default> Predictor<T, N> for Compo
                 Some(i) => sid = i,
                 None => {
                     // All declined, as they will again when decompressing, so the fallback is used.
-                    self.selection.push(sid as i32);
+                    self.sid = sid;
                     return false;
                 }
             }
@@ -75,6 +75,11 @@ impl<T: SzFloat, const N: usize, E: Encoder + Default> Predictor<T, N> for Compo
     fn precompress_block_commit(&mut self) {
         self.selection.push(self.sid as i32);
         self.predictors[self.sid].precompress_block_commit();
+    }
+
+    fn precompress_block_decline(&mut self) {
+        self.selection.push(self.sid as i32);
+        self.predictors[self.sid].precompress_block_decline();
     }
 
     fn predecompress(&mut self, block: &Block<N>) -> Result<bool> {

@@ -319,7 +319,7 @@ fn compress_vq<T: SzFloat>(
 ) -> Result<(usize, Option<Vec<T>>, f64, f64)> {
     if levels.2 == 0 {
         return Err(Error::InvalidArgument(
-            "VQ/VQT not availble on current dataset, please use ADP or MT".into(),
+            "VQ/VQT not available on current dataset, please use ADP or MT".into(),
         ));
     }
     let mut c = ExaaltCompressor::new(quantizer::<T>(conf), method);
@@ -410,9 +410,10 @@ pub fn mdz_compress_2d(
     }
     check_shape(&conf)?;
     let dims = conf.dims.clone();
-    if dims.len() != 2 || input.len() < conf.num || dec.len() < conf.num {
+    if dims.len() != 2 {
         return Err(Error::InvalidArgument("MDZ: the data must be {frames, atoms}".into()));
     }
+    check_len(&conf, input.len().min(dec.len()))?;
     let batch_size = if batch_size == 0 { dims[0] } else { batch_size };
     let method_batch = if method == -1 { 50 } else { 0 };
     let requested = conf.clone();
@@ -493,11 +494,12 @@ pub fn mdz_compress_3d(
     report: &mut MdzReport,
 ) -> Result<()> {
     check_shape(conf)?;
-    if conf.dims.len() != 3 || input.len() < conf.num || dec.len() < conf.num {
+    if conf.dims.len() != 3 {
         return Err(Error::InvalidArgument(
             "MDZ: the data must be {frames, atoms, axes}".into(),
         ));
     }
+    check_len(conf, input.len().min(dec.len()))?;
     let (d0, d1, d2) = (conf.dims[0], conf.dims[1], conf.dims[2]);
     let mut planar = vec![0f32; conf.num];
     for f in 0..d0 {
@@ -513,6 +515,8 @@ pub fn mdz_compress_3d(
         c2.dims = vec![d0, d1];
         c2.n = 2;
         c2.num = d0 * d1;
+        // the norm of all axes together
+        c2.l2norm_error_bound /= (d2 as f64).sqrt();
         let r = c * d0 * d1..(c + 1) * d0 * d1;
         mdz_compress_2d(c2, &planar[r.clone()], &mut out[r], batch_size, method, report)?;
     }

@@ -49,6 +49,9 @@ Also:
   if the filter is mandatory. Call `h5py.h5z.filter_avail(32024)` first, or read from the dataset.
 - HDF5 1.14.6 can crash when copying an open dataset that has fletcher32, gzip or shuffle after SZ3, also with another
   compressor instead of SZ3. Open the file again and copy by name (SZ3-B039).
+- HDF5 1.14.6 can crash or lose the copy when copying a dataset that was created where the SZ3 filter was not installed,
+  as it does with other filters that have a name. Copy it before the plugin is loaded, or create a new dataset with its
+  `dcpl=`.
 - SZ3 has no checksum: add fletcher32 after it to detect damaged chunks.
 - `h5repack` exits with 0 and writes an uncompressed copy if it cannot load the filter.
 

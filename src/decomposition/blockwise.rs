@@ -56,6 +56,7 @@ impl<T: SzFloat, const N: usize, P: Predictor<T, N>, Q: Quantizer<T>> Decomposit
             let p: &mut dyn Predictor<T, N> = if use_main {
                 &mut self.predictor
             } else {
+                self.predictor.precompress_block_decline();
                 &mut self.fallback
             };
             p.precompress_block_commit();

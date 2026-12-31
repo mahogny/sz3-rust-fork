@@ -20,6 +20,8 @@ pub struct RegressionPredictor<T: SzFloat, const N: usize, E = HuffmanEncoder> {
     decoded_coeffs: [T; 5],
     /// Whether `prev_coeffs` still has to be found among the coefficients loaded.
     loaded: bool,
+    block_size: usize,
+    eb: f64,
     _encoder: PhantomData<E>,
 }
 
@@ -34,6 +36,8 @@ impl<T: SzFloat, const N: usize, E: Encoder + Default> RegressionPredictor<T, N,
             current_coeffs: [T::ZERO; 5],
             decoded_coeffs: [T::ZERO; 5],
             loaded: false,
+            block_size,
+            eb,
             _encoder: PhantomData,
         }
     }
@@ -159,9 +163,8 @@ impl<T: SzFloat, const N: usize, E: Encoder + Default> Predictor<T, N> for Regre
         if n > ((N + 1) as u64).saturating_mul(blocks.thick as u64) {
             return corrupt("more regression coefficients than blocks");
         }
-        self.coeff_bins.clear();
-        self.coeff_index = 0;
-        self.decoded_coeffs = [T::ZERO; 5];
+        // Nothing of earlier data may remain, also if this stream holds no coefficients.
+        *self = Self::new(self.block_size, self.eb);
         self.loaded = true;
         if n > 0 {
             self.quantizer_independent.load(r)?;

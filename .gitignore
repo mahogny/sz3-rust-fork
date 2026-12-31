@@ -1,2 +1,5 @@
 /target
+/python/target
+__pycache__/
+*.abi3.so
 /.claude/

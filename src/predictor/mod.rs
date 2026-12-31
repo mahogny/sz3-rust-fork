@@ -55,12 +55,16 @@ pub trait Predictor<T: SzFloat, const N: usize> {
     fn precompress(&mut self, block: &Block<N>, data: &[T]) -> bool;
     /// The block was compressed with this predictor: keep what `load` will need.
     fn precompress_block_commit(&mut self);
+    /// The block was compressed without this predictor because `precompress` declined it, and
+    /// `predecompress` will be asked about it.
+    fn precompress_block_decline(&mut self) {}
     /// Prepares to decompress a block; `false` means the compressor declined it.
     fn predecompress(&mut self, block: &Block<N>) -> Result<bool>;
     fn predict(&self, data: &[T], pos: usize, idx: &[usize; N], strides: &[usize; N]) -> T;
     fn estimate_error(&self, data: &[T], pos: usize, idx: &[usize; N], strides: &[usize; N]) -> T;
     fn save(&mut self, out: &mut Vec<u8>) -> Result<()>;
-    /// Reads what `save` wrote; `blocks` bounds the counts the stream may claim.
+    /// Reads what `save` wrote; `blocks` bounds the counts the stream may claim. After an error the
+    /// predictor may hold parts of the stream: make a new one.
     fn load(&mut self, r: &mut Reader, blocks: BlockCount) -> Result<()>;
     /// Zero layers this predictor reads before each dimension.
     fn padding(&self) -> usize {

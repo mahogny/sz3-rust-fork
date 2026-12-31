@@ -11,6 +11,7 @@
 use std::ffi::{CStr, c_char, c_int, c_uint, c_void};
 use std::io::Write;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use sz3::bytes::Reader;
 use sz3::config::{SZ3_DATA_VER, SZ3_DATA_VER_OLDEST, SZ3_MAGIC_NUMBER, algo, version_int, version_str};
@@ -600,6 +601,11 @@ fn type_size(data_type: u8) -> usize {
     }
 }
 
+/// Printed once, as all chunks of such a dataset are stored so and nothing is wrong with them.
+const STORED_RAW: &str =
+    "SZ3 HDF5 filter: a dataset has settings with which SZ3 3.3.2 stored chunks uncompressed, and new ones are too";
+static STORED_RAW_SAID: AtomicBool = AtomicBool::new(false);
+
 /// Whether SZ3 3.3.2 stored this chunk raw: those of fewer than 20 elements, and all chunks of types
 /// it did not support, for which it left the count at 0.
 fn stored_raw(cd: &[c_uint], input: &[u8]) -> bool {
@@ -683,10 +689,7 @@ fn filter_impl(flags: c_uint, cd: &[c_uint], input: &[u8]) -> FResult<Option<Vec
             if flags & H5Z_FLAG_OPTIONAL == 0 || input.len() < 160 {
                 return Ok(None);
             }
-            return fail(
-                Kind::PlineCallback,
-                "SZ3 HDF5 filter: the dataset has settings of SZ3 3.3.2 without a chunk shape: the chunk is stored uncompressed",
-            );
+            return fail(Kind::PlineCallback, STORED_RAW);
         }
         // As in SZ3's filter: HDF5 writes one chunk at a time, and files should not depend on the
         // number of cores.
@@ -753,6 +756,7 @@ unsafe extern "C" fn filter(
         Ok(Ok(n)) => n,
         // The second of two SZ3 filters, which HDF5 leaves out for this chunk.
         Ok(Err(_)) if cd_nelmts == 0 && flags & H5Z_FLAG_REVERSE == 0 && flags & H5Z_FLAG_OPTIONAL != 0 => 0,
+        Ok(Err((_, m))) if m == STORED_RAW && STORED_RAW_SAID.swap(true, Ordering::Relaxed) => 0,
         Ok(Err((k, m))) => {
             // HDF5 1.14.5+ may pause the error stack around filters; print too.
             // Not eprintln!, which panics when stderr cannot be written.
@@ -894,6 +898,20 @@ mod tests {
         assert!(raw(&newer, 40));
         assert!(!raw(&newer, 39));
         assert!(!raw(&[vec![version_int(SZ3_DATA_VER)], cd(20)].concat(), 80));
+    }
+
+    #[test]
+    fn chunks_do_not_depend_on_threads() {
+        let input: Vec<u8> = (0..6400).flat_map(|i| (i as f32 * 0.01).sin().to_le_bytes()).collect();
+        let chunk = |openmp| {
+            let mut conf = Config::new(&[64, 100]).unwrap();
+            conf.openmp = openmp;
+            let mut b = Vec::new();
+            conf.save(&mut b).unwrap();
+            let cd = [vec![version_int(SZ3_DATA_VER)], words(&b)].concat();
+            filter_impl(H5Z_FLAG_MANDATORY, &cd, &input).unwrap().unwrap()
+        };
+        assert!(chunk(true) == chunk(false));
     }
 
     #[test]

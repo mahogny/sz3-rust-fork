@@ -277,6 +277,138 @@ fn modules_refuse_shapes_that_do_not_match() {
 }
 
 #[test]
+fn mdz_norm_counts_all_axes() {
+    let data: Vec<f32> = (0..90000u32)
+        .map(|i| (i % 1500) as f32 * 0.3 + (i.wrapping_mul(2654435761) >> 16) as f32 / 13107.0)
+        .collect();
+    let mut c = abs_conf(&[60, 500, 3], A::INTERP_LORENZO);
+    c.error_bound_mode = eb::L2NORM;
+    c.l2norm_error_bound = 10.0;
+    for (batch, method) in [(0, 2), (10, 3), (10, -1)] {
+        let mut out = vec![0f32; data.len()];
+        sz3::mdz::mdz_compress_3d(&c, &data, &mut out, batch, method, &mut MdzReport::default()).unwrap();
+        let squares = data.iter().zip(&out).map(|(&a, &b)| (a as f64 - b as f64).powi(2));
+        let norm = squares.sum::<f64>().sqrt();
+        assert!((5.0..10.5).contains(&norm), "{batch} {method}: {norm}");
+    }
+}
+
+/// Predicts the value of the row before, and declines blocks one value thick.
+struct RowBefore;
+
+impl sz3::predictor::Predictor<f32, 2> for RowBefore {
+    fn precompress(&mut self, b: &sz3::blockwise::Block<2>, _: &[f32]) -> bool {
+        b.sizes().iter().all(|&s| s > 1)
+    }
+    fn precompress_block_commit(&mut self) {}
+    fn predecompress(&mut self, b: &sz3::blockwise::Block<2>) -> sz3::Result<bool> {
+        Ok(b.sizes().iter().all(|&s| s > 1))
+    }
+    fn predict(&self, d: &[f32], p: usize, _: &[usize; 2], s: &[usize; 2]) -> f32 {
+        d[p - s[0]] + 0.5
+    }
+    fn estimate_error(&self, d: &[f32], p: usize, i: &[usize; 2], s: &[usize; 2]) -> f32 {
+        (d[p] - self.predict(d, p, i, s)).abs()
+    }
+    fn save(&mut self, _: &mut Vec<u8>) -> sz3::Result<()> {
+        Ok(())
+    }
+    fn load(&mut self, _: &mut Reader, _: sz3::blockwise::BlockCount) -> sz3::Result<()> {
+        Ok(())
+    }
+    fn padding(&self) -> usize {
+        2
+    }
+}
+
+type Boxed = Box<dyn sz3::predictor::Predictor<f32, 2>>;
+
+fn composed(c: &Config, predictors: Vec<Boxed>) -> impl Decomposition<f32> {
+    let p = sz3::predictor::ComposedPredictor::<f32, 2>::new(predictors);
+    let q = sz3::quantizer::LinearQuantizer::new(1e-3, 32768);
+    sz3::decomposition::BlockwiseDecomposition::<f32, 2, _, _>::new(c, p, q)
+}
+
+fn near(a: &[f32], b: &[f32]) -> bool {
+    a.iter().zip(b).all(|(a, b)| (a - b).abs() <= 1.001e-3)
+}
+
+#[test]
+fn loading_leaves_nothing_of_earlier_data() {
+    use sz3::predictor::{LorenzoPredictor, RegressionPredictor};
+    let mut c = abs_conf(&[12, 12], A::LORENZO_REG);
+    c.block_size = 6;
+    let new = || {
+        let regression = RegressionPredictor::<f32, 2>::new(6, 1e-3);
+        let lorenzo = LorenzoPredictor::<f32, 2, 1>::new(1e-3);
+        composed(&c, vec![Box::new(lorenzo) as Boxed, Box::new(regression)])
+    };
+    let noisy = |a: f32, row: f32, column: f32| -> Vec<f32> {
+        let noise = |i: usize| (i * i * 7919 % 101) as f32 * 0.05;
+        (0..144)
+            .map(|i| a + (i / 12) as f32 * row + (i % 12) as f32 * column + noise(i))
+            .collect()
+    };
+    // all of it is predicted by Lorenzo, so that there are no coefficients
+    let smooth: Vec<f32> = (0..144)
+        .map(|i| ((i / 12) * (i / 12) + (i % 12) * (i % 12)) as f32 / 2.0)
+        .collect();
+    let mut first = new();
+    let bins = first.compress(&c, &mut smooth.clone()).unwrap();
+    let mut saved = Vec::new();
+    first.save(&mut saved).unwrap();
+
+    let mut d = new();
+    d.compress(&c, &mut noisy(100.0, 0.5, 0.25)).unwrap();
+    d.load(&mut Reader::new(&saved), &c).unwrap();
+    let mut out = vec![0f32; 144];
+    d.decompress(&c, &bins, &mut out).unwrap();
+    assert!(near(&smooth, &out));
+    let last = noisy(300.0, 1.5, 0.75);
+    let bins = d.compress(&c, &mut last.clone()).unwrap();
+    d.decompress(&c, &bins, &mut out).unwrap();
+    assert!(near(&last, &out));
+}
+
+#[test]
+fn nested_predictors_that_decline_stay_in_step() {
+    use sz3::predictor::{ComposedPredictor, LorenzoPredictor, RegressionPredictor};
+    let mut c = abs_conf(&[13, 13], A::LORENZO_REG);
+    c.block_size = 6;
+    let data: Vec<f32> = (0..169)
+        .map(|i| {
+            let (row, column) = (i / 13, i % 13);
+            let noise = if row < 6 {
+                i * 7919 % 13
+            } else {
+                column * 7919 % 101 * 50
+            };
+            row as f32 * 0.5 + column as f32 * 0.25 + noise as f32 * 0.02
+        })
+        .collect();
+    let new = |fallback: bool| {
+        let regression = RegressionPredictor::<f32, 2>::new(6, 1e-3);
+        let inner = ComposedPredictor::<f32, 2>::new(vec![Box::new(regression) as Boxed, Box::new(RowBefore)]);
+        let mut all = vec![Box::new(inner) as Boxed];
+        if fallback {
+            all.push(Box::new(LorenzoPredictor::<f32, 2, 1>::new(1e-3)));
+        }
+        composed(&c, all)
+    };
+    for fallback in [true, false] {
+        let mut w = new(fallback);
+        let bins = w.compress(&c, &mut data.clone()).unwrap();
+        let mut saved = Vec::new();
+        w.save(&mut saved).unwrap();
+        let mut d = new(fallback);
+        d.load(&mut Reader::new(&saved), &c).unwrap();
+        let mut out = vec![0f32; 169];
+        d.decompress(&c, &bins, &mut out).unwrap();
+        assert!(near(&data, &out), "{fallback}");
+    }
+}
+
+#[test]
 fn compressing_updates_the_data_version() {
     let mut c = abs_conf(&[500], A::LORENZO_REG);
     c.sz3_data_ver = sz3::config::version_int("3.3.2");

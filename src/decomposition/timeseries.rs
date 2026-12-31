@@ -74,6 +74,7 @@ impl<T: SzFloat, P: Predictor<T, 1>, Q: Quantizer<T>> Decomposition<T> for TimeS
                 let p: &mut dyn Predictor<T, 1> = if use_main {
                     &mut self.predictor
                 } else {
+                    self.predictor.precompress_block_decline();
                     &mut self.fallback
                 };
                 p.precompress_block_commit();

@@ -31,7 +31,8 @@ pub trait Decomposition<T: SzFloat> {
         self.decompress(conf, &v, out)
     }
     fn save(&mut self, out: &mut Vec<u8>) -> Result<()>;
-    /// Reads what `save` wrote; `conf` is the trusted configuration of the data.
+    /// Reads what `save` wrote; `conf` is the trusted configuration of the data. After an error the
+    /// decomposition may hold parts of the stream: make a new one.
     fn load(&mut self, r: &mut Reader, conf: &Config) -> Result<()>;
     /// Bins lie in `[out_range().0, out_range().1)`.
     fn out_range(&self) -> (i32, i32);

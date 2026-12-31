@@ -2,7 +2,7 @@
 
 - Format: 1
 - Upstream: SZ3 3.4.0, commit 36430a96a491484f1774ec3e256d9573cc35e410
-- Audited: 2026-12-31, 12 rounds
+- Audited: 2026-12-31, 13 rounds
 - Not covered: the ParaView reader, which is not ported, big-endian and 32-bit targets
 
 ### SZ3-B001: ALGO_LORENZO_REG writes streams that cannot be decompressed
@@ -192,14 +192,15 @@ decode to other values than with `-fwrapv`. The result has no meaning either way
 - Severity: low
 - Security: no
 - Evidence: reproduced
-- Location: include/SZ3/api/impl/SZImpl.hpp:14
+- Location: include/SZ3/api/impl/SZImpl.hpp:14; include/SZ3/utils/Statistic.hpp, computeABSErrBoundFromPSNR
 - Upstream: found in 36430a96a491; latest checked: 36430a96a491 (2026-12-31); reported: no
 - Port: fixed
 
 `#pragma float_control(precise, on)` lets clang fuse multiplications and additions, even with `-ffp-contract=off`. On
 ARM, regression coefficients then differ in the last bits from those on x86-64 without FMA. All streams of 3.4.0
 decompress within the bound everywhere (except for SZ3-B037; for those of 3.3.2 see SZ3-B034), but the same input does
-not give the same bytes. Seen in 6 of 692 test cases.
+not give the same bytes. Seen in 6 of 692 test cases. The absolute bound for a PSNR can differ the same way, and with
+it all bytes: seen in about 3% of cases with PSNR or norm bounds, mostly at a PSNR of 20.
 
 ### SZ3-B012: mdz sorts data that may hold NaN
 - Type: portability
@@ -721,6 +722,10 @@ never if `*buf_size` is `cmpCap`. Copying by name after opening the file is safe
 The same happens without SZ3 with gzip and fletcher32, of 300 x 300 zeros. That is a bug of HDF5, and the filter cannot
 prevent it if another one follows, such as fletcher32, gzip or shuffle. With lzf no crash was seen.
 
+Another bug of HDF5 1.14.6 looks alike: a dataset created where the filter was not installed holds no name of the
+filter. `H5Ocopy` with the plugin loaded seems to leave no room for it when copying the settings, and writes it. The
+copy cannot be opened, or the program crashes. A filter that does nothing, but has a long name, causes it too.
+
 Suggested fix: set `*buf_size` to `cmpCap`, and return the compressed size.
 
 ### SZ3-B040: Relative bounds are exceeded in HDF5 chunks at the edge of a dataset
@@ -784,10 +789,11 @@ Reproduction: `BlockwiseDecomposition` with it alone, 12 x 12 `float` `100 + .5 
 `compress`, then `decompress` with the same object. The largest error is 3.75, with no message.
 
 The same happens when one object compresses and decompresses several arrays in turn, or compresses after `load`, with
-errors up to 11.25.
+errors up to 11.25. If the stream loaded holds no coefficients, those of earlier data and their unpredictable values
+stay: composed with Lorenzo, errors reach 209.
 
 Suggested fix: keep those of the last block decompressed apart from those of compression, starting with 0. After `load`,
-compression has to go on from the last coefficients loaded.
+compression has to go on from the last coefficients loaded. `load` should first clear all that is there.
 
 ### SZ3-B043: MDZ_Compress takes PSNR, norm and combined bounds for absolute ones
 - Type: validation
