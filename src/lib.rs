@@ -28,6 +28,10 @@
     clippy::type_complexity
 )]
 
+// Unused when the C library stands in for it.
+#[cfg(feature = "c-zstd")]
+use zstd_pure_rs as _;
+
 pub mod algo;
 pub mod api;
 pub mod blockwise;

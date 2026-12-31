@@ -1,7 +1,7 @@
 //! The last stage of the pipeline: a general-purpose lossless codec over the encoded bytes.
 
 use crate::bytes::ByteWriter;
-use crate::error::{Error, Result, corrupt};
+use crate::error::{Error, Result, corrupt, zeros};
 
 /// The zstd calls the codec needs, on [`zstd_pure_rs`].
 #[cfg(not(feature = "c-zstd"))]
@@ -95,7 +95,7 @@ impl Lossless for Zstd {
         // zstd gets exactly the capacity SZ3 gives it: with less than its bound it may give up
         // where unbounded compression would just fit.
         let frame_cap = (cap - 8).min(backend::bound(src.len()));
-        let mut frame = vec![0u8; frame_cap];
+        let mut frame = zeros::<u8>(frame_cap)?;
         let n = backend::compress(&mut frame, src, self.level)?;
         out.put_u64(src.len() as u64);
         out.extend_from_slice(&frame[..n]);
@@ -111,11 +111,7 @@ impl Lossless for Zstd {
             return corrupt("lossless: declared decompressed size exceeds the allowed capacity");
         }
         let len = len as usize;
-        // Probe fallibly, then take zeroed pages: `len` comes from the stream.
-        Vec::<u8>::new()
-            .try_reserve_exact(len)
-            .map_err(|_| Error::Corrupt(format!("lossless: cannot allocate {len} bytes")))?;
-        let mut out = vec![0u8; len];
+        let mut out = zeros::<u8>(len)?;
         match backend::decompress(&mut out, &src[8..]) {
             Ok(n) if n == len => Ok(out),
             // Too small a buffer here means the frame holds more than its header declares.

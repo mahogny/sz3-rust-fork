@@ -7,7 +7,7 @@
 
 use super::Encoder;
 use crate::bytes::Reader;
-use crate::error::{Result, corrupt};
+use crate::error::{Result, corrupt, with_room};
 
 #[derive(Clone, Copy, Default)]
 struct Node {
@@ -140,13 +140,15 @@ impl Encoder for HuffmanEncoderV1 {
         let root = self.nodes[0];
         if root.leaf {
             // A constant stream: SZ3 does not consume the payload bytes here.
-            return Ok(vec![root.sym.wrapping_add(self.offset); n]);
+            let mut out = with_room(n)?;
+            out.resize(n, root.sym.wrapping_add(self.offset));
+            return Ok(out);
         }
         if len > r.remaining() as u64 {
             return corrupt("Huffman V1: encoded length exceeds compressed buffer");
         }
         let bytes = r.take(len as usize)?;
-        let mut out = Vec::with_capacity(n);
+        let mut out = with_room(n)?;
         if n > 0 {
             let mut cur = 0usize;
             'bits: for &byte in bytes {

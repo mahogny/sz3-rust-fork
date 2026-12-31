@@ -1,11 +1,14 @@
 //! `sz3` command line tool, argument-compatible with SZ3's C++ `sz3`.
 
+use std::ffi::{OsStr, OsString};
+use std::io::Write;
+use std::path::Path;
 use std::process::ExitCode;
 use std::time::Instant;
 
 use sz3::bytes::ByteWriter;
-use sz3::config::{EB_MAP, SZ3_DATA_VER, SZ3_VERSION, eb, fmt_g_prec, match_enum};
-use sz3::{Config, SzData, compress_with, decompress, stats};
+use sz3::config::{EB_MAP, SZ3_DATA_VER, SZ3_VERSION, eb, fmt_g_prec, match_enum, strtod};
+use sz3::{Config, SzData, compress, decompress, stats};
 
 fn usage() -> ! {
     print!(
@@ -72,17 +75,17 @@ struct Args {
     compression: bool,
     decompression: bool,
     dtype: DType,
-    in_path: Option<String>,
-    cmp_path: Option<String>,
-    con_path: Option<String>,
-    dec_path: Option<String>,
+    in_path: Option<OsString>,
+    cmp_path: Option<OsString>,
+    con_path: Option<OsString>,
+    dec_path: Option<OsString>,
     del_cmp_path: bool,
     eb_mode: Option<String>,
-    eb: Option<String>,
-    abs: Option<String>,
-    rel: Option<String>,
-    psnr: Option<String>,
-    norm: Option<String>,
+    eb: Option<f64>,
+    abs: Option<f64>,
+    rel: Option<f64>,
+    psnr: Option<f64>,
+    norm: Option<f64>,
     dims: Vec<usize>,
 }
 
@@ -93,17 +96,30 @@ fn parse_dim(s: &str) -> Result<usize, String> {
     }
 }
 
-/// C `atof`: the longest numeric prefix, or 0.
-fn atof(s: &str) -> f64 {
-    let s = s.trim_start();
-    (1..=s.len())
-        .rev()
-        .filter(|&i| s.is_char_boundary(i))
-        .find_map(|i| s[..i].parse::<f64>().ok())
-        .unwrap_or(0.0)
+/// An error bound: the number at the start of `s`. C++ takes text without one as 0, which stores
+/// the data losslessly.
+fn parse_bound(s: &str) -> Result<f64, String> {
+    strtod(s).ok_or_else(|| format!("invalid error bound '{s}'"))
 }
 
-fn parse_args(argv: &[String]) -> Result<Args, String> {
+/// `path` with `suffix` appended.
+fn with_suffix(path: &OsStr, suffix: &str) -> OsString {
+    let mut p = path.to_owned();
+    p.push(suffix);
+    p
+}
+
+/// C's `%.{prec}G`.
+fn fmt_upper_g(v: f64, prec: usize) -> String {
+    fmt_g_prec(v, prec).to_uppercase()
+}
+
+/// C's `%f`.
+fn fmt_f(v: f64) -> String {
+    if v.is_nan() { "nan".into() } else { format!("{v:.6}") }
+}
+
+fn parse_args(argv: &[OsString]) -> Result<Args, String> {
     let mut a = Args {
         binary_output: true,
         print_cmp_results: false,
@@ -129,16 +145,23 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
     }
     let mut sz2mode = false;
     let mut i = 1;
-    let next = |i: &mut usize, what: &str| -> Result<String, String> {
+    let next_path = |i: &mut usize, what: &str| -> Result<OsString, String> {
         *i += 1;
         argv.get(*i).cloned().ok_or_else(|| format!("missing value for {what}"))
     };
+    let next = |i: &mut usize, what: &str| next_path(i, what).map(|s| s.to_string_lossy().into_owned());
+    // The next argument, unless it is an option.
+    let optional = |i: usize| {
+        argv.get(i + 1)
+            .filter(|p| !p.as_encoded_bytes().starts_with(b"-"))
+            .cloned()
+    };
     while i < argv.len() {
-        let arg = &argv[i];
+        let arg = &*argv[i].to_string_lossy();
         let b = arg.as_bytes();
         if b.first() != Some(&b'-') || b.len() != 2 {
             if arg == "-h2" {
-                println!("Note: SZ2-style arguments -z/-x/-s are supported; see -h.");
+                print!("{}", include_str!("sz2_usage.txt"));
                 std::process::exit(0);
             } else if arg == "--help" {
                 usage();
@@ -158,16 +181,16 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
             b'p' => a.print_meta = true,
             b'z' => {
                 a.compression = true;
-                if let Some(p) = argv.get(i + 1).filter(|p| !p.starts_with('-')) {
-                    a.cmp_path = Some(p.clone());
+                if let Some(p) = optional(i) {
+                    a.cmp_path = Some(p);
                     i += 1;
                 }
             }
             b'x' => {
                 sz2mode = true;
                 a.decompression = true;
-                if let Some(p) = argv.get(i + 1).filter(|p| !p.starts_with('-')) {
-                    a.dec_path = Some(p.clone());
+                if let Some(p) = optional(i) {
+                    a.dec_path = Some(p);
                     i += 1;
                 }
             }
@@ -181,13 +204,13 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
                     _ => return Err(format!("integer width must be 32 or 64, got '{w}'")),
                 };
             }
-            b'i' => a.in_path = Some(next(&mut i, "-i")?),
-            b'o' => a.dec_path = Some(next(&mut i, "-o")?),
+            b'i' => a.in_path = Some(next_path(&mut i, "-i")?),
+            b'o' => a.dec_path = Some(next_path(&mut i, "-o")?),
             b's' => {
                 sz2mode = true;
-                a.cmp_path = Some(next(&mut i, "-s")?);
+                a.cmp_path = Some(next_path(&mut i, "-s")?);
             }
-            b'c' => a.con_path = Some(next(&mut i, "-c")?),
+            b'c' => a.con_path = Some(next_path(&mut i, "-c")?),
             c @ b'1'..=b'4' => {
                 let n = (c - b'0') as usize;
                 a.dims.clear();
@@ -202,15 +225,15 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
                     return Err(format!("unknown error bound mode: {mode}"));
                 }
                 a.eb_mode = Some(mode);
-                if let Some(p) = argv.get(i + 1).filter(|p| !p.starts_with('-')) {
-                    a.eb = Some(p.clone());
+                if let Some(p) = optional(i) {
+                    a.eb = Some(parse_bound(&p.to_string_lossy())?);
                     i += 1;
                 }
             }
-            b'A' => a.abs = Some(next(&mut i, "-A")?),
-            b'R' => a.rel = Some(next(&mut i, "-R")?),
-            b'N' => a.norm = Some(next(&mut i, "-N")?),
-            b'S' => a.psnr = Some(next(&mut i, "-S")?),
+            b'A' => a.abs = Some(parse_bound(&next(&mut i, "-A")?)?),
+            b'R' => a.rel = Some(parse_bound(&next(&mut i, "-R")?)?),
+            b'N' => a.norm = Some(parse_bound(&next(&mut i, "-N")?)?),
+            b'S' => a.psnr = Some(parse_bound(&next(&mut i, "-S")?)?),
             _ => return Err(format!("unknown option: {arg}")),
         }
         i += 1;
@@ -229,7 +252,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
     if let (Some(inp), None, Some(_)) = (&a.in_path, &a.cmp_path, &a.dec_path) {
         a.compression = true;
         a.decompression = true;
-        a.cmp_path = Some(format!("{inp}.sz.tmp"));
+        a.cmp_path = Some(with_suffix(inp, ".sz.tmp"));
         a.del_cmp_path = true;
     }
     if a.in_path.is_none() || (a.eb_mode.is_none() && a.con_path.is_none()) {
@@ -243,31 +266,30 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
     Ok(a)
 }
 
-fn read_values<T: SzData>(path: &str) -> Result<Vec<T>, String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("cannot read {path}: {e}"))?;
-    if bytes.len() % T::SIZE != 0 {
-        return Err(format!("{path}: size is not a multiple of {} bytes", T::SIZE));
-    }
+/// Reads all whole values of a file; as in C++, bytes after the last one are ignored.
+fn read_values<T: SzData>(path: &Path) -> Result<Vec<T>, String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
     Ok(bytes.chunks_exact(T::SIZE).map(T::read_le).collect())
 }
 
-fn write_values<T: SzData + std::fmt::Display>(path: &str, v: &[T], binary: bool) -> Result<(), String> {
+fn write_values<T: SzData + std::fmt::Display>(path: &Path, v: &[T], binary: bool) -> Result<(), String> {
+    let err = |e: std::io::Error| format!("cannot write {}: {e}", path.display());
+    let mut f = std::fs::File::create(path).map_err(err)?;
+    // in pieces, so the output is never held twice
     if binary {
-        // in pieces, so the output is never held twice
-        let mut f = std::fs::File::create(path).map_err(|e| format!("cannot write {path}: {e}"))?;
         let mut b = Vec::new();
         for c in v.chunks(1 << 16) {
             b.clear();
             b.put_slice(c);
-            std::io::Write::write_all(&mut f, &b).map_err(|e| format!("cannot write {path}: {e}"))?;
+            f.write_all(&b).map_err(err)?;
         }
         return Ok(());
     }
-    let mut s = String::new();
+    let mut f = std::io::BufWriter::new(f);
     for x in v {
-        s += &format!("{}\n", fmt_text(x));
+        writeln!(f, "{}", fmt_text(x)).map_err(err)?;
     }
-    std::fs::write(path, s).map_err(|e| format!("cannot write {path}: {e}"))
+    f.flush().map_err(err)
 }
 
 /// `ostream << value`: integers as is, floats in `%g`.
@@ -279,21 +301,27 @@ fn fmt_text<T: SzData + std::fmt::Display>(x: &T) -> String {
     }
 }
 
-fn run_compress<T: SzData>(a: &Args, conf: &mut Config) -> Result<(), String> {
-    let inp = a.in_path.as_deref().unwrap();
+fn run_compress<T: SzData>(a: &Args, conf: &Config) -> Result<(), String> {
+    let inp = Path::new(a.in_path.as_deref().unwrap());
     let data = read_values::<T>(inp)?;
-    if data.len() < conf.num {
+    if data.len() != conf.num {
         return Err(format!(
-            "{inp}: {} values, but the dimensions need {}",
+            "{}: {} values, but the dimensions need {}",
+            inp.display(),
             data.len(),
             conf.num
         ));
     }
     let t = Instant::now();
-    let bytes = compress_with(conf, &data).map_err(|e| e.to_string())?;
+    let bytes = compress(conf, &data).map_err(|e| e.to_string())?;
     let secs = t.elapsed().as_secs_f64();
-    let out = a.cmp_path.clone().unwrap_or_else(|| format!("{inp}.sz"));
-    std::fs::write(&out, &bytes).map_err(|e| format!("cannot write {out}: {e}"))?;
+    let out = a
+        .cmp_path
+        .clone()
+        .unwrap_or_else(|| with_suffix(inp.as_os_str(), ".sz"));
+    let path = Path::new(&out);
+    let out = path.display();
+    std::fs::write(path, &bytes).map_err(|e| format!("cannot write {out}: {e}"))?;
     println!(
         "compression ratio = {:.2} ",
         (conf.num * T::SIZE) as f64 / bytes.len() as f64
@@ -304,40 +332,49 @@ fn run_compress<T: SzData>(a: &Args, conf: &mut Config) -> Result<(), String> {
 }
 
 fn run_decompress<T: SzData + std::fmt::Display>(a: &Args, conf: &mut Config) -> Result<(), String> {
-    let cmp_path = a.cmp_path.as_deref().unwrap();
-    let cmp = std::fs::read(cmp_path).map_err(|e| format!("cannot read {cmp_path}: {e}"))?;
+    let cmp_path = Path::new(a.cmp_path.as_deref().unwrap());
+    let cmp = std::fs::read(cmp_path).map_err(|e| format!("cannot read {}: {e}", cmp_path.display()))?;
     let t = Instant::now();
     let (c, dec) = decompress::<T>(&cmp).map_err(|e| e.to_string())?;
     let secs = t.elapsed().as_secs_f64();
     *conf = c;
-    let out = a.dec_path.clone().unwrap_or_else(|| format!("{cmp_path}.out"));
-    write_values(&out, &dec, a.binary_output)?;
+    let out = a
+        .dec_path
+        .clone()
+        .unwrap_or_else(|| with_suffix(cmp_path.as_os_str(), ".out"));
+    let out = Path::new(&out);
+    write_values(out, &dec, a.binary_output)?;
     if a.print_cmp_results {
-        let ori = read_values::<T>(a.in_path.as_deref().unwrap())?;
+        let ori = read_values::<T>(Path::new(a.in_path.as_deref().unwrap()))?;
         if ori.len() != dec.len() {
             return Err("the original data has a different number of values".into());
         }
         let o: Vec<f64> = ori.iter().map(|x| x.to_f64()).collect();
         let d: Vec<f64> = dec.iter().map(|x| x.to_f64()).collect();
         let q = stats::verify(&o, &d);
-        println!("Min={:.20e}, Max={:.20e}, range={:.20e}", q.min, q.max, q.range);
-        println!("Max absolute error = {}", fmt_g_prec(q.max_abs_err, 2));
-        println!("Max relative error = {}", fmt_g_prec(q.max_rel_err, 2));
-        println!("Max pw relative error = {}", fmt_g_prec(q.max_pw_rel_err, 2));
-        println!("PSNR = {:.6}, NRMSE= {}", q.psnr, fmt_g_prec(q.nrmse, 10));
-        println!("normError = {:.6}, normErr_norm = {:.6}", q.norm_err, q.norm_err_norm);
-        println!("acEff={:.6}", q.ac_eff);
+        let g20 = |v| fmt_upper_g(v, 20);
+        println!("Min={}, Max={}, range={}", g20(q.min), g20(q.max), g20(q.range));
+        println!("Max absolute error = {}", fmt_upper_g(q.max_abs_err, 2));
+        println!("Max relative error = {}", fmt_upper_g(q.max_rel_err, 2));
+        println!("Max pw relative error = {}", fmt_upper_g(q.max_pw_rel_err, 2));
+        println!("PSNR = {}, NRMSE= {}", fmt_f(q.psnr), fmt_upper_g(q.nrmse, 10));
+        println!(
+            "normError = {}, normErr_norm = {}",
+            fmt_f(q.norm_err),
+            fmt_f(q.norm_err_norm)
+        );
+        println!("acEff={}", fmt_f(q.ac_eff));
     }
     println!(
         "compression ratio = {:.6}",
         (conf.num * T::SIZE) as f64 / cmp.len() as f64
     );
     println!("decompression time = {secs:.6} seconds.");
-    println!("decompressed file = {out}");
+    println!("decompressed file = {}", out.display());
     Ok(())
 }
 
-fn run(argv: &[String]) -> Result<(), String> {
+fn run(argv: &[OsString]) -> Result<(), String> {
     let a = parse_args(argv)?;
     // -1 nx / -2 nx ny / ...: the fastest dimension comes first on the command line.
     let rev: Vec<usize> = a.dims.iter().rev().copied().collect();
@@ -353,23 +390,23 @@ fn run(argv: &[String]) -> Result<(), String> {
         conf.load_cfg(p).map_err(|e| e.to_string())?;
     }
     if let Some(mode) = &a.eb_mode {
-        if let Some(v) = &a.rel {
-            conf.rel_error_bound = atof(v);
+        if let Some(v) = a.rel {
+            conf.rel_error_bound = v;
         }
-        if let Some(v) = &a.abs {
-            conf.abs_error_bound = atof(v);
+        if let Some(v) = a.abs {
+            conf.abs_error_bound = v;
         }
-        if let Some(v) = &a.psnr {
-            conf.psnr_error_bound = atof(v);
+        if let Some(v) = a.psnr {
+            conf.psnr_error_bound = v;
         }
-        if let Some(v) = &a.norm {
-            conf.l2norm_error_bound = atof(v);
+        if let Some(v) = a.norm {
+            conf.l2norm_error_bound = v;
         }
         match_enum(mode, EB_MAP, &mut conf.error_bound_mode);
         if mode == "VR_REL" {
             conf.error_bound_mode = eb::REL;
         }
-        let v = a.eb.as_deref().map(atof);
+        let v = a.eb;
         match conf.error_bound_mode {
             eb::ABS => conf.abs_error_bound = v.unwrap_or(conf.abs_error_bound),
             eb::REL => conf.rel_error_bound = v.unwrap_or(conf.rel_error_bound),
@@ -384,10 +421,10 @@ fn run(argv: &[String]) -> Result<(), String> {
             return Err("compression needs the dimensions (-1/-2/-3/-4)".into());
         }
         match a.dtype {
-            DType::F32 => run_compress::<f32>(&a, &mut conf)?,
-            DType::F64 => run_compress::<f64>(&a, &mut conf)?,
-            DType::I32 => run_compress::<i32>(&a, &mut conf)?,
-            DType::I64 => run_compress::<i64>(&a, &mut conf)?,
+            DType::F32 => run_compress::<f32>(&a, &conf)?,
+            DType::F64 => run_compress::<f64>(&a, &conf)?,
+            DType::I32 => run_compress::<i32>(&a, &conf)?,
+            DType::I64 => run_compress::<i64>(&a, &conf)?,
         }
     }
     if a.decompression {
@@ -411,7 +448,7 @@ fn run(argv: &[String]) -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
-    let argv: Vec<String> = std::env::args().collect();
+    let argv: Vec<OsString> = std::env::args_os().collect();
     match run(&argv) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

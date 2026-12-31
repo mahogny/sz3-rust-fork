@@ -4,6 +4,7 @@
 //! The data is copied into a buffer with `padding` zero layers before the start of every
 //! dimension, so predictors can read neighbours at negative offsets without bounds logic.
 
+use crate::error::{Error, Result, zeros};
 use crate::types::SzFloat;
 
 pub struct Padded<T, const N: usize> {
@@ -17,56 +18,45 @@ pub struct Padded<T, const N: usize> {
 
 impl<T: SzFloat, const N: usize> Padded<T, N> {
     /// A zeroed padded buffer, filled from `data` when given.
-    pub fn new(data: Option<&[T]>, dims: [usize; N], padding: usize) -> Self {
+    pub fn new(data: Option<&[T]>, dims: [usize; N], padding: usize) -> Result<Self> {
         let mut strides = [0; N];
-        let mut s = 1;
+        let mut s = 1usize;
         for i in (0..N).rev() {
             strides[i] = s;
-            s *= dims[i] + padding;
+            s = dims[i]
+                .checked_add(padding)
+                .and_then(|d| d.checked_mul(s))
+                .ok_or(Error::OutOfMemory(usize::MAX))?;
         }
         let base = padding * strides.iter().sum::<usize>();
         let mut p = Padded {
-            buf: vec![T::ZERO; s],
+            buf: zeros(s)?,
             base,
             dims,
             strides,
         };
         if let Some(data) = data {
-            let rows = p.rows();
             let w = dims[N - 1];
-            for (k, start) in rows.into_iter().enumerate() {
-                p.buf[start..start + w].copy_from_slice(&data[k * w..(k + 1) * w]);
-            }
-        }
-        p
-    }
-
-    /// Start of every innermost row, in row-major order.
-    fn rows(&self) -> Vec<usize> {
-        let nrows: usize = self.dims[..N - 1].iter().product();
-        let mut out = Vec::with_capacity(nrows);
-        let mut idx = [0usize; N];
-        for _ in 0..nrows {
-            out.push(self.base + (0..N - 1).map(|i| idx[i] * self.strides[i]).sum::<usize>());
-            let mut d = N - 1;
-            while d > 0 {
-                d -= 1;
-                idx[d] += 1;
-                if idx[d] < self.dims[d] {
-                    break;
+            let mut src = data.chunks_exact(w);
+            let buf = &mut p.buf;
+            for_each_row(&dims, base, &strides, |start| {
+                if let Some(row) = src.next() {
+                    buf[start..start + w].copy_from_slice(row);
                 }
-                idx[d] = 0;
-            }
+            });
         }
-        out
+        Ok(p)
     }
 
     /// Copies the unpadded values out.
     pub fn copy_out(&self, out: &mut [T]) {
         let w = self.dims[N - 1];
-        for (k, start) in self.rows().into_iter().enumerate() {
-            out[k * w..(k + 1) * w].copy_from_slice(&self.buf[start..start + w]);
-        }
+        let mut dst = out.chunks_exact_mut(w);
+        for_each_row(&self.dims, self.base, &self.strides, |start| {
+            if let Some(row) = dst.next() {
+                row.copy_from_slice(&self.buf[start..start + w]);
+            }
+        });
     }
 
     pub fn block_iter(&self, block_size: usize) -> Block<N> {
@@ -76,6 +66,24 @@ impl<T: SzFloat, const N: usize> Padded<T, N> {
             dims: self.dims,
             strides: self.strides,
             base: self.base,
+        }
+    }
+}
+
+/// Calls `f` with the start of every innermost row, in row-major order.
+fn for_each_row<const N: usize>(dims: &[usize; N], base: usize, strides: &[usize; N], mut f: impl FnMut(usize)) {
+    let nrows: usize = dims[..N - 1].iter().product();
+    let mut idx = [0usize; N];
+    for _ in 0..nrows {
+        f(base + (0..N - 1).map(|i| idx[i] * strides[i]).sum::<usize>());
+        let mut d = N - 1;
+        while d > 0 {
+            d -= 1;
+            idx[d] += 1;
+            if idx[d] < dims[d] {
+                break;
+            }
+            idx[d] = 0;
         }
     }
 }
@@ -125,6 +133,15 @@ impl<const N: usize> Block<N> {
     /// Calls `f(position, index_in_block)` for every element, row-major.
     #[inline]
     pub fn for_each(&self, mut f: impl FnMut(usize, &[usize; N])) {
+        self.for_each_while(|pos, idx| {
+            f(pos, idx);
+            true
+        });
+    }
+
+    /// As [`Block::for_each`], until `f` returns false.
+    #[inline]
+    pub fn for_each_while(&self, mut f: impl FnMut(usize, &[usize; N]) -> bool) {
         let sizes = self.sizes();
         let mut idx = [0usize; N];
         loop {
@@ -132,7 +149,9 @@ impl<const N: usize> Block<N> {
             let row = self.pos(&idx);
             for k in 0..sizes[N - 1] {
                 idx[N - 1] = k;
-                f(row + k, &idx);
+                if !f(row + k, &idx) {
+                    return;
+                }
             }
             let mut d = N - 1;
             loop {

@@ -333,7 +333,8 @@ fn select<T: SzFloat>(
         conf.dims[0] /= 2;
     }
     if batch_size > 10 {
-        conf.dims[0] = 10;
+        // SZ3 always takes 10, reading past the end of a short trajectory.
+        conf.dims[0] = (data_all.len() / conf.dims[1]).saturating_sub(t).min(10);
     }
     conf.num = conf.dims[0] * conf.dims[1];
     let start = t * conf.dims[1];
@@ -373,7 +374,13 @@ pub fn mdz_compress_2d(
     method: i32,
     report: &mut MdzReport,
 ) -> Result<()> {
+    if !(-1..COMPRESSOR_NAMES.len() as i32).contains(&method) {
+        return Err(Error::InvalidArgument(format!("MDZ: unknown method {method}")));
+    }
     let dims = conf.dims.clone();
+    if dims.len() != 2 || input.len() < conf.num || dec.len() < conf.num {
+        return Err(Error::InvalidArgument("MDZ: the data must be {frames, atoms}".into()));
+    }
     let batch_size = if batch_size == 0 { dims[0] } else { batch_size };
     let method_batch = if method == -1 { 50 } else { 0 };
     let ts0: Vec<f32> = input[..dims[1]].to_vec();
@@ -444,6 +451,11 @@ pub fn mdz_compress_3d(
     method: i32,
     report: &mut MdzReport,
 ) -> Result<()> {
+    if conf.dims.len() != 3 || input.len() < conf.num || dec.len() < conf.num {
+        return Err(Error::InvalidArgument(
+            "MDZ: the data must be {frames, atoms, axes}".into(),
+        ));
+    }
     let (d0, d1, d2) = (conf.dims[0], conf.dims[1], conf.dims[2]);
     let mut planar = vec![0f32; conf.num];
     for f in 0..d0 {

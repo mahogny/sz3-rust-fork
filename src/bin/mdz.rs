@@ -1,6 +1,8 @@
 //! `mdz`: compresses a molecular-dynamics trajectory in memory and reports ratio, speed and error
 //! (SZ3's tools/mdz).
 
+use std::ffi::OsString;
+use std::path::Path;
 use std::process::ExitCode;
 
 use sz3::config::{Config, eb, fmt_g_prec};
@@ -15,7 +17,8 @@ fn usage() -> ! {
     std::process::exit(0);
 }
 
-fn run(args: &[String]) -> Result<(), String> {
+fn run(argv: &[OsString]) -> Result<(), String> {
+    let args: Vec<String> = argv.iter().map(|a| a.to_string_lossy().into_owned()).collect();
     if args.len() < 3 {
         usage();
     }
@@ -34,8 +37,9 @@ fn run(args: &[String]) -> Result<(), String> {
         p += 1;
     }
     let mut conf = Config::new(&dims).map_err(|e| e.to_string())?;
-    if conf.dims.len() != n {
-        return Err("every dimension must be larger than 1".into());
+    // Dimensions of 1 are dropped, as in SZ3.
+    if conf.dims.len() < 2 {
+        return Err("at least two dimensions must be larger than 1".into());
     }
     let Some(op) = args.get(p) else { usage() };
     let bound: f64 = args.get(p + 1).and_then(|s| s.parse().ok()).ok_or("bad error bound")?;
@@ -52,14 +56,17 @@ fn run(args: &[String]) -> Result<(), String> {
         .get(p + 1)
         .map_or(Ok(-1), |s| s.parse())
         .map_err(|_| "bad method")?;
+    if !(-1..COMPRESSOR_NAMES.len() as i32).contains(&method) {
+        return Err(format!("unknown method {method}"));
+    }
     conf.block_size = 128;
     conf.quantbin_cnt = args
         .get(p + 2)
         .map_or(Ok(1024), |s| s.parse())
         .map_err(|_| "bad bin count")?;
 
-    let bytes = std::fs::read(&args[1]).map_err(|e| format!("cannot read {}: {e}", args[1]))?;
-    if bytes.len() < conf.num * 4 {
+    let bytes = std::fs::read(Path::new(&argv[1])).map_err(|e| format!("cannot read {}: {e}", args[1]))?;
+    if bytes.len() / 4 < conf.num {
         return Err(format!("{}: fewer than {} floats", args[1], conf.num));
     }
     let input: Vec<f32> = bytes[..conf.num * 4]
@@ -70,7 +77,7 @@ fn run(args: &[String]) -> Result<(), String> {
         .collect();
     let mut dec = vec![0f32; conf.num];
     let mut report = MdzReport::default();
-    if n == 2 {
+    if conf.dims.len() == 2 {
         mdz_compress_2d(conf.clone(), &input, &mut dec, batch_size, method, &mut report)
     } else {
         mdz_compress_3d(&conf, &input, &mut dec, batch_size, method, &mut report)
@@ -89,13 +96,17 @@ fn run(args: &[String]) -> Result<(), String> {
     let o: Vec<f64> = input.iter().map(|&x| x as f64).collect();
     let d: Vec<f64> = dec.iter().map(|&x| x as f64).collect();
     let q = stats::verify(&o, &d);
-    println!("Max absolute error = {}", fmt_g_prec(q.max_abs_err, 2));
-    println!("PSNR = {:.6}, NRMSE= {}", q.psnr, fmt_g_prec(q.nrmse, 10));
+    println!("Max absolute error = {}", fmt_g_prec(q.max_abs_err, 2).to_uppercase());
+    println!(
+        "PSNR = {:.6}, NRMSE= {}",
+        q.psnr,
+        fmt_g_prec(q.nrmse, 10).to_uppercase()
+    );
     Ok(())
 }
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().collect();
+    let args: Vec<OsString> = std::env::args_os().collect();
     match run(&args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

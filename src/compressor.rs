@@ -69,8 +69,11 @@ impl<T: SzFloat, D: Decomposition<T>, E: Encoder, L: Lossless> GenericCompressor
         }
         let mut bins = self.encoder.decode_stream(&mut r, n as usize)?;
         let res = self.decomposition.decompress_stream(conf, &mut bins, out);
-        // a damaged bin stream explains whatever the decomposition made of it
-        bins.finish().and(res)
+        match res {
+            Ok(()) => bins.finish(),
+            // a damaged bin stream explains whatever the decomposition made of it
+            Err(e) => Err(bins.error().cloned().unwrap_or(e)),
+        }
     }
 }
 

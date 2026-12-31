@@ -19,7 +19,7 @@ use std::marker::PhantomData;
 use super::Decomposition;
 use crate::bytes::{BitAppender, BitConsumer, ByteWriter, Reader, unzigzag, zigzag};
 use crate::config::Config;
-use crate::error::{Error, Result, corrupt};
+use crate::error::{Error, Result, corrupt, with_room, zeros};
 use crate::types::SzFloat;
 
 /// A bond partner is searched among the previous `MAX_BOND_OFFSET` atoms.
@@ -752,7 +752,7 @@ pub struct BioMdDecomposition<T: SzFloat> {
 impl<T: SzFloat> BioMdDecomposition<T> {
     pub fn new(conf: &Config) -> Result<Self> {
         let n = conf.dims.len();
-        if n > 3 || conf.dims[n - 1] != 3 {
+        if n > 3 || conf.dims.last() != Some(&3) {
             return Err(Error::InvalidArgument("BioMD: data must be {frames, atoms, 3}".into()));
         }
         Ok(BioMdDecomposition {
@@ -778,10 +778,10 @@ impl<T: SzFloat> BioMdDecomposition<T> {
         self.unbonded_box || self.num_waters > 0
     }
 
-    fn frame(&self) -> Frame {
-        Frame {
-            cur: vec![0; self.atoms * 3],
-            prev: vec![0; self.atoms * 3],
+    fn frame(&self) -> Result<Frame> {
+        Ok(Frame {
+            cur: zeros(self.atoms * 3)?,
+            prev: zeros(self.atoms * 3)?,
             water_oh2: self.water_oh2,
             water_hh2: self.water_hh2,
             box_min: [0; 3],
@@ -789,7 +789,7 @@ impl<T: SzFloat> BioMdDecomposition<T> {
             box_bits: 0,
             side_bits: [0; 3],
             unbonded_box: self.unbonded_box,
-        }
+        })
     }
 
     /// Trailing frames all of one value are stored as that value.
@@ -873,9 +873,11 @@ impl<T: SzFloat> BioMdDecomposition<T> {
     }
 
     fn read_layout(&self, r: &mut SymbolReader) -> Result<Layout> {
+        let mut kind = with_room(self.atoms)?;
+        kind.resize(self.atoms, K_OTHER);
         let mut layout = Layout {
-            kind: vec![K_OTHER; self.atoms],
-            bond: vec![0; self.atoms],
+            kind,
+            bond: zeros(self.atoms)?,
             ..Default::default()
         };
         let mut o = 0usize;
@@ -953,7 +955,7 @@ impl<T: SzFloat> Decomposition<T> for BioMdDecomposition<T> {
                 w.put(S_BOND_REF, layout.bond[i] as u32);
             }
         }
-        let mut frame = self.frame();
+        let mut frame = self.frame()?;
         let intra = [0usize; NUM_GROUPS];
         self.modes[G_WATER_H..].fill(0);
         let inv_step = 1.0 / self.step;
@@ -1014,7 +1016,7 @@ impl<T: SzFloat> Decomposition<T> for BioMdDecomposition<T> {
             raw: BitConsumer::new(&self.raw_bits),
         };
         let layout = self.read_layout(&mut r)?;
-        let mut frame = self.frame();
+        let mut frame = self.frame()?;
         frame.box_min = self.box_min;
         frame.set_water_box(&self.box_size);
         let intra = [0usize; NUM_GROUPS];

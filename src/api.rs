@@ -11,7 +11,7 @@ use crate::config::{
     version_int, version_str,
 };
 use crate::encoder::{HuffmanEncoder, HuffmanEncoderV1};
-use crate::error::{Error, Result, corrupt};
+use crate::error::{Error, Result, corrupt, with_room, zeros};
 use crate::lossless::{Lossless, Zstd};
 use crate::stats::cal_abs_error_bound;
 use crate::types::{SzData, SzFloat};
@@ -35,11 +35,13 @@ macro_rules! with_n {
                 const $N: usize = 4;
                 $body
             }
-            _ => Err(Error::InvalidArgument(
-                "Data dimension higher than 4 is not supported.".into(),
-            )),
+            _ => Err(too_many_dimensions()),
         }
     };
+}
+
+fn too_many_dimensions() -> Error {
+    Error::InvalidArgument("Data dimension higher than 4 is not supported.".into())
 }
 
 /// The shape fields are public, so check that they agree before anything divides by or indexes
@@ -51,6 +53,10 @@ fn check_shape(conf: &Config) -> Result<()> {
     if conf.dims.contains(&0) {
         return Err(Error::InvalidArgument("dimensions must be positive".into()));
     }
+    // Not all algorithms look at the shape, but no stream can store more dimensions.
+    if conf.dims.len() > 4 {
+        return Err(too_many_dimensions());
+    }
     let num = conf.dims.iter().try_fold(1usize, |n, &d| n.checked_mul(d));
     if conf.n as usize != conf.dims.len() || num != Some(conf.num) {
         return Err(Error::InvalidArgument(
@@ -60,20 +66,21 @@ fn check_shape(conf: &Config) -> Result<()> {
     Ok(())
 }
 
-fn to_bytes<F: Pod>(data: &[F]) -> Vec<u8> {
-    let mut v = Vec::with_capacity(data.len() * F::SIZE);
+fn to_bytes<F: Pod>(data: &[F]) -> Result<Vec<u8>> {
+    let mut v = with_room(data.len() * F::SIZE)?;
     v.put_slice(data);
-    v
+    Ok(v)
 }
 
 /// Upper bound on the compressed size (`SZ_compress_size_bound`).
 ///
-/// A configuration without dimensions cannot be compressed; its bound is that of no data.
+/// A configuration without dimensions cannot be compressed; its bound is that of no data. The bound
+/// of a shape too large for the address space saturates.
 pub fn compress_size_bound<T: SzData>(conf: &Config) -> usize {
     if conf.openmp && check_shape(conf).is_ok() {
-        4096 + size_bound_omp(conf, T::FLOAT_SIZE)
+        size_bound_omp(conf, T::FLOAT_SIZE).saturating_add(4096)
     } else {
-        4096 + conf.size_est() + Zstd::compress_bound(conf.num * T::FLOAT_SIZE)
+        Zstd::compress_bound(conf.num.saturating_mul(T::FLOAT_SIZE)).saturating_add(4096 + conf.size_est())
     }
 }
 
@@ -101,7 +108,9 @@ fn size_bound_omp(conf: &Config, float_size: usize) -> usize {
     let (_, _, ext, _) = omp_split(conf);
     let nt = num_threads().min(ext);
     let chunk = ext.div_ceil(nt) * (conf.num / ext);
-    4 + nt * conf.size_est() + 2 * nt * 8 + nt * Zstd::compress_bound(chunk * float_size)
+    Zstd::compress_bound(chunk.saturating_mul(float_size))
+        .saturating_mul(nt)
+        .saturating_add(4 + nt * conf.size_est() + 2 * nt * 8)
 }
 
 /// Compresses `data` (at least `conf.num` values, slowest dimension first) into an SZ3 stream.
@@ -136,7 +145,7 @@ pub fn compress_with_capacity<T: SzData>(conf: &mut Config, data: &[T], capacity
     }
     let cap = capacity - 16 - conf.size_est() * 2;
 
-    let mut out = Vec::with_capacity(bound / 2);
+    let mut out = with_room(bound / 2)?;
     out.put_u32(SZ3_MAGIC_NUMBER);
     out.put_u32(version_int(SZ3_DATA_VER));
     out.put_u64(0);
@@ -156,12 +165,14 @@ fn compress_impl<T: SzData>(conf: &mut Config, data: &[T], out: &mut Vec<u8>, ca
     // Integers go through the float type that holds them, within floor(bound) + 0.49, so rounding
     // each decompressed value lands within the bound.
     if T::FLOAT_SIZE == 4 {
-        let v: Vec<f32> = data.iter().map(|x| x.to_f64() as f32).collect();
+        let mut v: Vec<f32> = with_room(data.len())?;
+        v.extend(data.iter().map(|x| x.to_f64() as f32));
         cal_abs_error_bound(conf, &v, None)?;
         conf.abs_error_bound = conf.abs_error_bound.floor() + 0.49;
         compress_float(conf, &v, out, cap)
     } else {
-        let v: Vec<f64> = data.iter().map(|x| x.to_f64()).collect();
+        let mut v: Vec<f64> = with_room(data.len())?;
+        v.extend(data.iter().map(|x| x.to_f64()));
         if T::SIZE == 8 && v.iter().any(|x| x.abs() >= 9007199254740992.0) {
             return Err(Error::InvalidArgument(
                 "8-byte integers must lie within +-2^53, where doubles hold them exactly".into(),
@@ -179,6 +190,38 @@ fn compress_float<F: SzFloat>(conf: &mut Config, data: &[F], out: &mut Vec<u8>, 
     } else {
         dispatch_compress(conf, data, out, cap)
     }
+}
+
+/// The smallest and largest value of a slice that is not empty, compared in the order of
+/// `std::minmax_element`: NaN makes the result depend on it.
+fn minmax_element<F: SzFloat>(v: &[F]) -> (F, F) {
+    let (mut mn, mut mx) = (v[0], v[0]);
+    let Some(&second) = v.get(1) else {
+        return (mn, mx);
+    };
+    if second < mn {
+        mn = second;
+    } else {
+        mx = second;
+    }
+    let (pairs, last) = v[2..].as_chunks::<2>();
+    for &[x, y] in pairs {
+        let (lo, hi) = if y < x { (y, x) } else { (x, y) };
+        if lo < mn {
+            mn = lo;
+        }
+        if !(hi < mx) {
+            mx = hi;
+        }
+    }
+    if let &[x] = last {
+        if x < mn {
+            mn = x;
+        } else if !(x < mx) {
+            mx = x;
+        }
+    }
+    (mn, mx)
 }
 
 /// SZ3's OpenMP layout (`SZ_compress_OMP`): the data is split into `threads` chunks along the first
@@ -203,16 +246,7 @@ pub fn compress_omp<F: SzFloat>(
         let mut lo_v = Vec::with_capacity(nt);
         let mut hi_v = Vec::with_capacity(nt);
         for i in 0..nt {
-            let chunk = &data[i * conf.num / nt..(i + 1) * conf.num / nt];
-            let (mut mn, mut mx) = (chunk[0], chunk[0]);
-            for &v in &chunk[1..] {
-                if v < mn {
-                    mn = v;
-                }
-                if !(v < mx) {
-                    mx = v;
-                }
-            }
+            let (mn, mx) = minmax_element(&data[i * conf.num / nt..(i + 1) * conf.num / nt]);
             lo_v.push(mn);
             hi_v.push(mx);
         }
@@ -221,37 +255,44 @@ pub fn compress_omp<F: SzFloat>(
         cal_abs_error_bound(conf, data, Some(mx - mn))?;
     }
     let base = conf.clone();
+    let compress_chunk = |i: usize| -> Result<(Config, Vec<u8>)> {
+        let lo = i * ext / nt;
+        let hi = (i + 1) * ext / nt;
+        let mut dims = base.dims.clone();
+        dims[split] = hi - lo;
+        let mut c = base.clone();
+        c.set_dims(&dims)?;
+        let cap = 8 + Zstd::compress_bound(c.num * F::SIZE);
+        let mut gathered;
+        let chunk: &[F] = if outer > 1 {
+            gathered = with_room(c.num)?;
+            for o in 0..outer {
+                gathered.extend_from_slice(&data[(o * ext + lo) * inner..][..(hi - lo) * inner]);
+            }
+            &gathered
+        } else {
+            &data[lo * inner..hi * inner]
+        };
+        let mut buf = Vec::new();
+        dispatch_compress(&mut c, chunk, &mut buf, cap)?;
+        Ok((c, buf))
+    };
     let results: Vec<Result<(Config, Vec<u8>)>> = std::thread::scope(|s| {
+        let compress_chunk = &compress_chunk;
         let handles: Vec<_> = (0..nt)
             .map(|i| {
-                let base = &base;
-                s.spawn(move || -> Result<(Config, Vec<u8>)> {
-                    let lo = i * ext / nt;
-                    let hi = (i + 1) * ext / nt;
-                    let mut dims = base.dims.clone();
-                    dims[split] = hi - lo;
-                    let mut c = base.clone();
-                    c.set_dims(&dims)?;
-                    let cap = 8 + Zstd::compress_bound(c.num * F::SIZE);
-                    let gathered;
-                    let chunk: &[F] = if outer > 1 {
-                        let run = (hi - lo) * inner;
-                        gathered = (0..outer)
-                            .flat_map(|o| data[(o * ext + lo) * inner..][..run].iter().copied())
-                            .collect::<Vec<F>>();
-                        &gathered
-                    } else {
-                        &data[lo * inner..hi * inner]
-                    };
-                    let mut buf = Vec::new();
-                    dispatch_compress(&mut c, chunk, &mut buf, cap)?;
-                    Ok((c, buf))
-                })
+                std::thread::Builder::new()
+                    .spawn_scoped(s, move || compress_chunk(i))
+                    .map_err(|_| i)
             })
             .collect();
         handles
             .into_iter()
-            .map(|h| h.join().expect("compression thread panicked"))
+            .map(|h| match h {
+                Ok(h) => h.join().unwrap_or_else(|p| std::panic::resume_unwind(p)),
+                // The system refused another thread.
+                Err(i) => compress_chunk(i),
+            })
             .collect()
     });
     let chunks = results.into_iter().collect::<Result<Vec<_>>>()?;
@@ -292,14 +333,19 @@ pub fn dispatch_compress<F: SzFloat>(conf: &mut Config, data: &[F], out: &mut Ve
     let mut lossy: Option<usize> = None;
     if conf.cmpr_algo != A::LOSSLESS {
         let n = conf.n as usize;
-        let mut copy = data.to_vec();
+        // Decompositions overwrite their input; BioMD only reads it.
+        let mut copy = Vec::new();
+        if conf.cmpr_algo != A::BIOMD {
+            copy = with_room(data.len())?;
+            copy.extend_from_slice(data);
+        }
         let r = match conf.cmpr_algo {
             // BioMD only reads its input and makes no lossless-ratio check.
             A::BIOMD => match algo::compress_biomd::<F>(conf, data, out, cap) {
                 Err(Error::BufferTooSmall) => {
                     out.truncate(start);
                     conf.cmpr_algo = A::LOSSLESS;
-                    return Zstd::default().compress(&to_bytes(data), out, cap);
+                    return Zstd::default().compress(&to_bytes(data)?, out, cap);
                 }
                 r => return r,
             },
@@ -317,12 +363,12 @@ pub fn dispatch_compress<F: SzFloat>(conf: &mut Config, data: &[F], out: &mut Ve
     }
     let Some(size) = lossy else {
         conf.cmpr_algo = A::LOSSLESS;
-        return Zstd::default().compress(&to_bytes(data), out, cap);
+        return Zstd::default().compress(&to_bytes(data)?, out, cap);
     };
     // A lossy ratio under 3: keep lossless if it is smaller.
     if (conf.num * F::SIZE) as f64 / size as f64 / 1.0 < 3.0 {
         let mut z = Vec::new();
-        if let Ok(zs) = Zstd::default().compress(&to_bytes(data), &mut z, size)
+        if let Ok(zs) = Zstd::default().compress(&to_bytes(data)?, &mut z, size)
             && zs < size
         {
             conf.cmpr_algo = A::LOSSLESS;
@@ -334,8 +380,8 @@ pub fn dispatch_compress<F: SzFloat>(conf: &mut Config, data: &[F], out: &mut Ve
     Ok(size)
 }
 
-/// Decompresses an SZ3 stream; returns its configuration and the values.
-pub fn decompress<T: SzData>(cmp: &[u8]) -> Result<(Config, Vec<T>)> {
+/// Reads the header and the configuration of a stream; returns them with the payload.
+fn read_stream(cmp: &[u8]) -> Result<(Config, &[u8])> {
     let mut conf = Config::default();
     let mut r = Reader::new(cmp);
     if cmp.len() < 16 {
@@ -349,80 +395,64 @@ pub fn decompress<T: SzData>(cmp: &[u8]) -> Result<(Config, Vec<T>)> {
     }
     conf.sz3_data_ver = r.u32()?;
     if conf.sz3_data_ver < version_int(SZ3_DATA_VER_OLDEST) || conf.sz3_data_ver > version_int(SZ3_DATA_VER) {
-        let mut m = format!(
-            "SZ3 {SZ3_VERSION} reads data versions {SZ3_DATA_VER_OLDEST} to {SZ3_DATA_VER}, but this data is version {}. ",
-            version_str(conf.sz3_data_ver)
-        );
-        m += if conf.sz3_data_ver > version_int(SZ3_DATA_VER) {
+        let ver = version_str(conf.sz3_data_ver);
+        let advice = if conf.sz3_data_ver > version_int(SZ3_DATA_VER) {
             "Upgrade SZ3 to decompress it.".to_string()
         } else {
-            format!("Use SZ3 v{} to decompress it.", version_str(conf.sz3_data_ver))
-        }
-        .as_str();
-        return Err(Error::Unsupported(m));
+            format!("Use SZ3 v{ver} to decompress it.")
+        };
+        return Err(Error::Unsupported(format!(
+            "SZ3 {SZ3_VERSION} reads data versions {SZ3_DATA_VER_OLDEST} to {SZ3_DATA_VER}, but this data is version {ver}. {advice}"
+        )));
     }
     let size = r.u64()?;
     if size > (cmp.len() - 16) as u64 {
         return corrupt("compressed payload size exceeds the buffer");
     }
     let payload = r.take(size as usize)?;
-    conf.load(&mut r)?;
+    load_config(&mut conf, &mut r)?;
+    Ok((conf, payload))
+}
+
+/// [`Config::load`] for data to decompress, which has at least one dimension.
+fn load_config(conf: &mut Config, r: &mut Reader) -> Result<()> {
+    conf.load(r)?;
+    if conf.dims.is_empty() {
+        return corrupt("the stream has no dimensions");
+    }
+    Ok(())
+}
+
+/// Decompresses an SZ3 stream; returns its configuration and the values.
+pub fn decompress<T: SzData>(cmp: &[u8]) -> Result<(Config, Vec<T>)> {
+    let (mut conf, payload) = read_stream(cmp)?;
     let out = decompress_payload::<T>(&mut conf, payload)?;
     Ok((conf, out))
 }
 
 /// The configuration stored in a stream, without decompressing it.
 pub fn stream_config(cmp: &[u8]) -> Result<Config> {
-    if cmp.len() < 16 {
-        return corrupt("compressed data is smaller than the header");
-    }
-    let mut r = Reader::new(cmp);
-    if r.u32()? != SZ3_MAGIC_NUMBER {
-        return Err(Error::InvalidArgument(
-            "magic number mismatch, the input data is not compressed by SZ3".into(),
-        ));
-    }
-    let ver = r.u32()?;
-    let size = r.u64()?;
-    if size > (cmp.len() - 16) as u64 {
-        return corrupt("compressed payload size exceeds the buffer");
-    }
-    r.skip(size as usize)?;
-    let mut conf = Config {
-        sz3_data_ver: ver,
-        ..Config::default()
-    };
-    conf.load(&mut r)?;
-    Ok(conf)
-}
-
-fn alloc<F: Clone + Default>(n: usize) -> Result<Vec<F>> {
-    // Probe fallibly, then let `vec!` take zeroed pages from the allocator: a memset of the whole
-    // output would only be overwritten.
-    Vec::<F>::new()
-        .try_reserve_exact(n)
-        .map_err(|_| Error::Corrupt(format!("cannot allocate {n} values")))?;
-    Ok(vec![F::default(); n])
+    Ok(read_stream(cmp)?.0)
 }
 
 fn decompress_payload<T: SzData>(conf: &mut Config, payload: &[u8]) -> Result<Vec<T>> {
     if T::IS_FLOAT {
         return if T::FLOAT_SIZE == 4 {
-            let mut v = alloc::<f32>(conf.num)?;
+            let mut v = zeros::<f32>(conf.num)?;
             decompress_impl(conf, payload, &mut v)?;
             Ok(T::from_f32_vec(v).unwrap())
         } else {
-            let mut v = alloc::<f64>(conf.num)?;
+            let mut v = zeros::<f64>(conf.num)?;
             decompress_impl(conf, payload, &mut v)?;
             Ok(T::from_f64_vec(v).unwrap())
         };
     }
     if T::FLOAT_SIZE == 4 {
-        let mut v = alloc::<f32>(conf.num)?;
+        let mut v = zeros::<f32>(conf.num)?;
         decompress_impl(conf, payload, &mut v)?;
         Ok(v.into_iter().map(|x| T::from_f64_rounded(x as f64)).collect())
     } else {
-        let mut v = alloc::<f64>(conf.num)?;
+        let mut v = zeros::<f64>(conf.num)?;
         decompress_impl(conf, payload, &mut v)?;
         Ok(v.into_iter().map(T::from_f64_rounded).collect())
     }
@@ -493,7 +523,7 @@ fn decompress_omp<F: SzFloat>(conf: &Config, cmp: &[u8], out: &mut [F]) -> Resul
     let mut confs = Vec::with_capacity(nt);
     for _ in 0..nt {
         let mut c = Config::default();
-        c.load(&mut r)?;
+        load_config(&mut c, &mut r)?;
         c.sz3_data_ver = conf.sz3_data_ver;
         confs.push(c);
     }
@@ -509,7 +539,7 @@ fn decompress_omp<F: SzFloat>(conf: &Config, cmp: &[u8], out: &mut [F]) -> Resul
         }
         let chunk = r.take(usize::try_from(sizes[t]).or_else(|_| corrupt("chunk size overflows"))?)?;
         if outer > 1 {
-            let mut g = alloc::<F>(c.num)?;
+            let mut g = zeros::<F>(c.num)?;
             dispatch_decompress(c, chunk, &mut g)?;
             for o in 0..outer {
                 out[(o * ext + lo) * inner..][..run].copy_from_slice(&g[o * run..][..run]);

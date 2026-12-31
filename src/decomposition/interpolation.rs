@@ -10,7 +10,7 @@ use super::{Decomposition, dims_array};
 use crate::bytes::{ByteWriter, Reader};
 use crate::config::Config;
 use crate::encoder::BinStream;
-use crate::error::{Error, Result, corrupt};
+use crate::error::{Error, Result, corrupt, zeros};
 use crate::quantizer::{LinearKernel, Quantizer};
 use crate::types::SzFloat;
 
@@ -55,6 +55,11 @@ trait Visit<T> {
     fn point(&mut self, x: &mut T, pred: T);
     /// The error bound of the next level.
     fn set_eb(&mut self, eb: f64);
+    /// Whether to end the walk: a damaged stream can claim far more points than it holds.
+    #[inline(always)]
+    fn failed(&self) -> bool {
+        false
+    }
     /// The points `row[j]`, `j = start, start + step, ...` while `j + reach < row.len()`, each
     /// predicted by `pred(row, j)` from values at most `reach` away.
     #[inline(always)]
@@ -63,6 +68,9 @@ trait Visit<T> {
         while j + reach < row.len() {
             let p = pred(row, j);
             self.point(&mut row[j], p);
+            if self.failed() {
+                return;
+            }
             j += step;
         }
     }
@@ -133,7 +141,7 @@ fn cubic_points<T: SzFloat>(row: &mut [T], start: usize, step: usize, s: usize) 
 }
 
 /// Calls `f` on `offset + sum(i_k * dim_offsets[k])` for `i_k` in `begins[k]..ends[k]` stepping
-/// `strides[k]`, row-major (SZ3's `foreach`).
+/// `strides[k]`, row-major (SZ3's `foreach`), until `f` returns false.
 #[inline(always)]
 fn foreach<const N: usize>(
     offset: usize,
@@ -141,7 +149,7 @@ fn foreach<const N: usize>(
     ends: &[usize; N],
     strides: &[usize; N],
     dim_offsets: &[usize; N],
-    mut f: impl FnMut(usize),
+    mut f: impl FnMut(usize) -> bool,
 ) {
     if (0..N).any(|k| begins[k] >= ends[k]) {
         return;
@@ -154,7 +162,9 @@ fn foreach<const N: usize>(
         }
         let mut i = begins[N - 1];
         while i < ends[N - 1] {
-            f(base + i * dim_offsets[N - 1]);
+            if !f(base + i * dim_offsets[N - 1]) {
+                return;
+            }
             i += strides[N - 1];
         }
         let mut d = N - 1;
@@ -173,7 +183,7 @@ fn foreach<const N: usize>(
 }
 
 /// As [`foreach`], one innermost row at a time: `f(first, count, step)` for the row's positions
-/// `first + k step`, `k < count`.
+/// `first + k step`, `k < count`, until it returns false.
 #[inline(always)]
 fn foreach_rows<const N: usize>(
     offset: usize,
@@ -181,7 +191,7 @@ fn foreach_rows<const N: usize>(
     ends: &[usize; N],
     strides: &[usize; N],
     dim_offsets: &[usize; N],
-    mut f: impl FnMut(usize, usize, usize),
+    mut f: impl FnMut(usize, usize, usize) -> bool,
 ) {
     if (0..N).any(|k| begins[k] >= ends[k]) {
         return;
@@ -194,7 +204,9 @@ fn foreach_rows<const N: usize>(
         for k in 0..N - 1 {
             base += idx[k] * dim_offsets[k];
         }
-        f(base, count, step);
+        if !f(base, count, step) {
+            return;
+        }
         let mut d = N - 1;
         loop {
             if d == 0 {
@@ -312,9 +324,10 @@ impl<const N: usize> Grid<N> {
             strides[direction] = 2;
             foreach_rows(offset, &begins, &ends, strides, &dim_offsets, |first, count, step| {
                 let Some(row) = row_window(data, first, count, step, stride) else {
-                    return;
+                    return true;
                 };
                 v.linear(row, stride, step, stride);
+                !v.failed()
             });
             if n.is_multiple_of(2) {
                 begins[direction] = n - 1;
@@ -325,7 +338,8 @@ impl<const N: usize> Grid<N> {
                     } else {
                         interp_linear1(data[d - s2], data[d - stride])
                     };
-                    v.point(&mut data[d], p)
+                    v.point(&mut data[d], p);
+                    !v.failed()
                 });
             }
         } else {
@@ -335,9 +349,10 @@ impl<const N: usize> Grid<N> {
             strides[direction] = 2;
             foreach_rows(offset, &begins, &ends, strides, &dim_offsets, |first, count, step| {
                 let Some(row) = row_window(data, first, count, step, s3) else {
-                    return;
+                    return true;
                 };
                 v.cubic(row, s3, step, stride);
+                !v.failed()
             });
             let mut boundaries = vec![1usize];
             if n % 2 == 1 && n > 3 {
@@ -368,7 +383,8 @@ impl<const N: usize> Grid<N> {
                     } else {
                         data[d - stride]
                     };
-                    v.point(&mut data[d], p)
+                    v.point(&mut data[d], p);
+                    !v.failed()
                 });
             }
         }
@@ -394,7 +410,7 @@ impl<const N: usize> Grid<N> {
         if N == 2 {
             let (d0, d1) = (dims[0], dims[1]);
             let mut j = if begin[d1] != 0 { begin[d1] + s2 } else { 0 };
-            while j <= end[d1] {
+            while j <= end[d1] && !v.failed() {
                 let bo = begin[d0] * off[d0] + j * off[d1];
                 self.interpolation_1d(
                     data,
@@ -407,7 +423,7 @@ impl<const N: usize> Grid<N> {
                 j += s2;
             }
             let mut i = if begin[d0] != 0 { begin[d0] + stride } else { 0 };
-            while i <= end[d0] {
+            while i <= end[d0] && !v.failed() {
                 let bo = i * off[d0] + begin[d1] * off[d1];
                 self.interpolation_1d(
                     data,
@@ -609,7 +625,10 @@ impl<const N: usize> Walk<N> {
         } else {
             let begins = [0usize; N];
             let strides = [self.anchor_stride; N];
-            foreach(0, &begins, &grid.dims, &strides, &grid.offsets, |d| v.anchor(data, d));
+            foreach(0, &begins, &grid.dims, &strides, &grid.offsets, |d| {
+                v.anchor(data, d);
+                !v.failed()
+            });
             top -= 1;
         }
         let mut level = top;
@@ -632,6 +651,9 @@ impl<const N: usize> Walk<N> {
                     end[i] = (start[i] + ibs).min(self.dims[i] - 1);
                 }
                 grid.interpolation(data, start, end, self.cubic, v, self.direction, stride);
+                if v.failed() {
+                    return;
+                }
                 let mut d = N;
                 loop {
                     if d == 0 {
@@ -738,6 +760,10 @@ struct Decompress<'a, 'b, Q> {
 
 impl<T: SzFloat, Q: Quantizer<T>> Visit<T> for Decompress<'_, '_, Q> {
     #[inline(always)]
+    fn failed(&self) -> bool {
+        self.err.is_some()
+    }
+    #[inline(always)]
     fn anchor(&mut self, data: &mut [T], d: usize) {
         match self.q.recover_unpred() {
             Ok(v) => data[d] = v,
@@ -773,6 +799,9 @@ impl<T: SzFloat> DecompressLinear<'_, '_, T> {
     where
         T: 'c,
     {
+        if self.err.is_some() {
+            return;
+        }
         // locals, so nothing is reloaded after each store to the row
         let q = self.q;
         let unpred = self.unpred;
@@ -793,7 +822,10 @@ impl<T: SzFloat> DecompressLinear<'_, '_, T> {
             };
             match q.recover(p, b, unpred, &mut index) {
                 Ok(v) => x.set(v),
-                Err(e) => self.err = Some(e),
+                Err(e) => {
+                    self.err = Some(e);
+                    break;
+                }
             }
         }
         let left = bins.len();
@@ -803,6 +835,10 @@ impl<T: SzFloat> DecompressLinear<'_, '_, T> {
 }
 
 impl<T: SzFloat> Visit<T> for DecompressLinear<'_, '_, T> {
+    #[inline(always)]
+    fn failed(&self) -> bool {
+        self.err.is_some()
+    }
     #[inline(always)]
     fn linear(&mut self, row: &mut [T], start: usize, step: usize, s: usize) {
         self.points(linear_points(row, start, step, s));
@@ -849,9 +885,15 @@ impl<T: SzFloat, const N: usize, Q: Quantizer<T>> Decomposition<T> for Interpola
         self.blocksize = 32;
         self.eb_alpha = conf.interp_alpha;
         self.eb_beta = conf.interp_beta;
+        // Levels are quantized within eb / min(alpha^(level - 1), beta).
+        if self.eb_alpha >= 1.0 && self.eb_beta < 1.0 {
+            return Err(Error::InvalidArgument(
+                "interpolation: beta below 1 would exceed the error bound".into(),
+            ));
+        }
         let grid = self.init()?;
         let walk = self.walk_params();
-        let mut bins = vec![0i32; self.num_elements];
+        let mut bins = zeros::<i32>(self.num_elements)?;
         let eb = self.quantizer.eb();
         let data = &mut data[..conf.num];
         match self.quantizer.linear_kernel() {

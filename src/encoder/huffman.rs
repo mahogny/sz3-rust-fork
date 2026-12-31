@@ -12,7 +12,7 @@ use std::collections::HashMap;
 
 use super::{BinStream, Encoder};
 use crate::bytes::{ByteWriter, Reader};
-use crate::error::{Error, Result, corrupt};
+use crate::error::{Error, Result, corrupt, with_room, zeros};
 
 const MAX_LEN: usize = 32;
 const TABLE_BITS: u32 = 12;
@@ -479,7 +479,8 @@ impl HuffmanEncoder {
 
 /// Frequency of each `bin - off` in `0..span`.
 fn count_dense(bins: &[i32], off: u32, span: usize) -> Vec<u64> {
-    if bins.len() > u32::MAX as usize {
+    // Four counters per bin only pay off for small tables and many bins.
+    if span * 16 > 8 << 20 || bins.len() < 4096 || bins.len() > u32::MAX as usize {
         let mut f = vec![0u64; span];
         for &b in bins {
             f[(b as u32).wrapping_sub(off) as usize] += 1;
@@ -640,8 +641,7 @@ impl Encoder for HuffmanEncoder {
             return Ok(());
         }
         let start = out.len();
-        // Bins preprocess_encode counted take payload_bits; an unseen one takes none, so the
-        // payload never outgrows this.
+        // The bins preprocess_encode counted take payload_bits.
         out.resize(start + self.payload_bits.div_ceil(8) as usize + 8, 0);
         let buf = &mut out[start..];
         let off = self.offset as u32;
@@ -654,7 +654,10 @@ impl Encoder for HuffmanEncoder {
             nb += len;
             if nb >= 32 {
                 nb -= 32;
-                buf[p..p + 4].copy_from_slice(&((acc >> nb) as u32).to_be_bytes());
+                // Bins in other proportions than were counted can need more; refused below.
+                if let Some(b) = buf.get_mut(p..p + 4) {
+                    b.copy_from_slice(&((acc >> nb) as u32).to_be_bytes());
+                }
                 p += 4;
             }
         };
@@ -673,7 +676,12 @@ impl Encoder for HuffmanEncoder {
                     .unwrap_or(0));
             }
         }
-        let bits = p as u64 * 8 + nb as u64;
+        // A bin preprocess_encode did not count has a zero-length entry.
+        if p as u64 * 8 + nb as u64 != self.payload_bits {
+            return Err(Error::InvalidArgument(
+                "Huffman: bins differ from preprocess_encode's".into(),
+            ));
+        }
         while nb >= 8 {
             nb -= 8;
             buf[p] = (acc >> nb) as u8;
@@ -684,12 +692,6 @@ impl Encoder for HuffmanEncoder {
             p += 1;
         }
         out.truncate(start + p);
-        // A bin preprocess_encode did not count has a zero-length entry.
-        if bits != self.payload_bits {
-            return Err(Error::InvalidArgument(
-                "Huffman: bins differ from preprocess_encode's".into(),
-            ));
-        }
         Ok(())
     }
 
@@ -726,12 +728,17 @@ impl Encoder for HuffmanEncoder {
             if bits != 0 || (self.syms.is_empty() && n != 0) {
                 return corrupt("Huffman: payload does not match the code table");
             }
-            return Ok(vec![self.offset; n]);
+            let mut out = with_room(n)?;
+            out.resize(n, self.offset);
+            return Ok(out);
+        }
+        if self.table.is_empty() {
+            return Err(Error::InvalidArgument("Huffman: no code table loaded".into()));
         }
         if bits < n as u64 || bits / MAX_LEN as u64 > n as u64 {
             return corrupt("Huffman: payload does not match the value count");
         }
-        let mut out = vec![0i32; n];
+        let mut out = zeros::<i32>(n)?;
         let pos = if self.count[1] != 0 {
             self.decode_payload::<true>(p, &mut out, 0)?
         } else {
@@ -763,8 +770,14 @@ impl Encoder for HuffmanEncoder {
                 }),
             ));
         }
+        if self.table.is_empty() {
+            return Err(Error::InvalidArgument("Huffman: no code table loaded".into()));
+        }
         if bits < n as u64 || bits / MAX_LEN as u64 > n as u64 {
             return corrupt("Huffman: payload does not match the value count");
+        }
+        if n == 0 && bits != 0 {
+            return corrupt("Huffman: payload length does not match its codes");
         }
         let zero_runs = self.count[1] != 0;
         let mut pos = 0u64;

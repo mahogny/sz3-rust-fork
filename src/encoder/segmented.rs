@@ -14,6 +14,7 @@ pub struct SegmentedEncoder<E> {
     segments: Vec<Vec<i32>>,
     sizes: Vec<u64>,
     max_segments: u32,
+    malformed: bool,
 }
 
 impl<E: Encoder + Default> SegmentedEncoder<E> {
@@ -23,6 +24,7 @@ impl<E: Encoder + Default> SegmentedEncoder<E> {
             segments: Vec::new(),
             sizes: Vec::new(),
             max_segments,
+            malformed: false,
         }
     }
 }
@@ -31,14 +33,15 @@ impl<E: Encoder + Default> Encoder for SegmentedEncoder<E> {
     fn preprocess_encode(&mut self, bins: &[i32], state_num: i32) {
         self.segments.clear();
         self.encoders.clear();
+        self.malformed = false;
         let mut k = 0;
         while k < bins.len() {
             let n = bins[k];
-            // The decomposition writes the segments; a bad one is a bug there.
-            assert!(
-                n >= 0 && (n as usize) < bins.len() - k,
-                "SegmentedEncoder: a segment runs past the end"
-            );
+            if n < 0 || n as usize >= bins.len() - k {
+                // reported by encode
+                self.malformed = true;
+                return;
+            }
             let seg = bins[k + 1..k + 1 + n as usize].to_vec();
             if n > 0 {
                 let mut e = E::default();
@@ -63,6 +66,9 @@ impl<E: Encoder + Default> Encoder for SegmentedEncoder<E> {
     }
 
     fn encode(&self, _: &[i32], out: &mut Vec<u8>) -> Result<()> {
+        if self.malformed {
+            return Err(Error::InvalidArgument("a segment runs past the end of the bins".into()));
+        }
         let mut e = 0;
         for s in &self.segments {
             if !s.is_empty() {

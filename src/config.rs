@@ -328,8 +328,8 @@ impl Config {
                 continue;
             };
             let (key, value) = (key.trim().to_lowercase(), value.trim());
-            let f = |v: &str| parse_leading_f64(v).ok_or_else(|| num_err(&key, v));
-            let i = |v: &str| parse_leading_i64(v).map(|x| x as i32).ok_or_else(|| num_err(&key, v));
+            let f = |v: &str| stod(v).ok_or_else(|| num_err(&key, v));
+            let i = |v: &str| stoi(v).ok_or_else(|| num_err(&key, v));
             match (section.to_lowercase().as_str(), key.as_str()) {
                 ("globalsettings", "cmpralgo") => match_enum(value, ALGO_MAP, &mut self.cmpr_algo),
                 ("globalsettings", "errorboundmode") => match_enum(value, EB_MAP, &mut self.error_bound_mode),
@@ -355,10 +355,12 @@ impl Config {
         Ok(())
     }
 
-    pub fn load_cfg(&mut self, path: &str) -> Result<()> {
-        let s = std::fs::read_to_string(path)
-            .map_err(|e| Error::InvalidArgument(format!("Failed to open INI file: {path}: {e}")))?;
-        self.load_ini(&s)
+    pub fn load_cfg(&mut self, path: impl AsRef<std::path::Path>) -> Result<()> {
+        let path = path.as_ref();
+        let bytes = std::fs::read(path)
+            .map_err(|e| Error::InvalidArgument(format!("Failed to open INI file: {}: {e}", path.display())))?;
+        // Comments may be in another encoding.
+        self.load_ini(&String::from_utf8_lossy(&bytes))
     }
 
     pub fn save_ini(&self) -> String {
@@ -402,21 +404,127 @@ impl Config {
     }
 }
 
-/// `std::stod`-like: parses the longest numeric prefix.
-fn parse_leading_f64(s: &str) -> Option<f64> {
-    let s = s.trim_start();
-    (1..=s.len())
-        .rev()
-        .filter(|&i| s.is_char_boundary(i))
-        .find_map(|i| s[..i].parse::<f64>().ok())
+/// The number at the start of `s`, as C's `strtod` reads it: after white space, a decimal or
+/// hexadecimal number, infinity or NaN. `None` if there is none.
+pub fn strtod(s: &str) -> Option<f64> {
+    let s = s.trim_start_matches([' ', '\t', '\n', '\x0b', '\x0c', '\r']);
+    let (negative, s) = match s.as_bytes().first()? {
+        b'-' => (true, &s[1..]),
+        b'+' => (false, &s[1..]),
+        _ => (false, s),
+    };
+    let b = s.as_bytes();
+    let starts = |word: &str| {
+        b.get(..word.len())
+            .is_some_and(|p| p.eq_ignore_ascii_case(word.as_bytes()))
+    };
+    let v = if starts("inf") {
+        f64::INFINITY
+    } else if starts("nan") {
+        f64::NAN
+    } else if let Some(v) = starts("0x").then(|| hex_float(&b[2..])).flatten() {
+        v
+    } else {
+        let digits = |from: usize| b[from..].iter().take_while(|c| c.is_ascii_digit()).count();
+        let int = digits(0);
+        let mut end = int;
+        let mut frac = 0;
+        if b.get(int) == Some(&b'.') {
+            frac = digits(int + 1);
+            end = int + 1 + frac;
+        }
+        if int + frac == 0 {
+            return None;
+        }
+        if matches!(b.get(end), Some(b'e' | b'E')) {
+            let sign = matches!(b.get(end + 1), Some(b'+' | b'-')) as usize;
+            let exp = digits((end + 1 + sign).min(b.len()));
+            if exp > 0 {
+                end += 1 + sign + exp;
+            }
+        }
+        s[..end].parse().ok()?
+    };
+    Some(if negative { -v } else { v })
 }
 
-fn parse_leading_i64(s: &str) -> Option<i64> {
+/// A hexadecimal number after its `0x`.
+fn hex_float(b: &[u8]) -> Option<f64> {
+    let mut mantissa = 0u64;
+    let mut exp = 0i64;
+    let (mut digits, mut point) = (0, false);
+    let mut i = 0;
+    while let Some(&c) = b.get(i) {
+        if c == b'.' && !point {
+            point = true;
+        } else if let Some(d) = (c as char).to_digit(16) {
+            digits += 1;
+            if mantissa >> 60 == 0 {
+                mantissa = mantissa << 4 | d as u64;
+                exp -= 4 * point as i64;
+            } else {
+                // beyond the precision, but it still decides a tie
+                mantissa |= (d != 0) as u64;
+                exp += 4 * !point as i64;
+            }
+        } else {
+            break;
+        }
+        i += 1;
+    }
+    if digits == 0 {
+        return None;
+    }
+    if matches!(b.get(i), Some(b'p' | b'P')) {
+        let negative = b.get(i + 1) == Some(&b'-');
+        let sign = matches!(b.get(i + 1), Some(b'+' | b'-')) as usize;
+        let e = b[(i + 1 + sign).min(b.len())..]
+            .iter()
+            .take_while(|c| c.is_ascii_digit())
+            .fold(0i64, |e, c| (e * 10 + (c - b'0') as i64).min(1 << 40));
+        exp += if negative { -e } else { e };
+    }
+    // In steps, as 2^exp alone may leave the range of f64.
+    let mut v = mantissa as f64;
+    let mut exp = exp.clamp(-3000, 3000) as i32;
+    while exp != 0 {
+        let step = exp.clamp(-1000, 1000);
+        v *= 2f64.powi(step);
+        exp -= step;
+    }
+    Some(v)
+}
+
+/// `std::stod`: as [`strtod`], but a number too large or too small for f64 is an error.
+fn stod(s: &str) -> Option<f64> {
+    let v = strtod(s)?;
+    let number = s.trim_start_matches(|c: char| c.is_whitespace() || c == '+' || c == '-');
+    let (digits, exponent): (&str, &[char]) = match number.get(..2) {
+        Some("0x" | "0X") => (&number[2..], &['p', 'P']),
+        _ => (number, &['e', 'E']),
+    };
+    let is_number = digits.starts_with(|c: char| c.is_ascii_hexdigit() && !c.is_ascii_alphabetic() || c == '.')
+        || exponent[0] == 'p';
+    if is_number && v.is_infinite() {
+        return None;
+    }
+    let mantissa = digits.split(exponent).next().unwrap_or("");
+    let nonzero = mantissa
+        .chars()
+        .take_while(|c| c.is_ascii_hexdigit() || *c == '.')
+        .any(|c| c != '0' && c != '.');
+    if is_number && v == 0.0 && nonzero {
+        return None;
+    }
+    Some(v)
+}
+
+/// `std::stoi`: the integer at the start of `s`, if it fits.
+fn stoi(s: &str) -> Option<i32> {
     let s = s.trim_start();
-    (1..=s.len())
-        .rev()
-        .filter(|&i| s.is_char_boundary(i))
-        .find_map(|i| s[..i].parse::<i64>().ok())
+    let sign = s.starts_with(['+', '-']) as usize;
+    let digits = s[sign..].bytes().take_while(|c| c.is_ascii_digit()).count();
+    s[..sign + digits].parse().ok()
 }
 
 /// C++ `ostream << double` (`%g` with 6 significant digits).
@@ -426,7 +534,7 @@ pub fn fmt_g(v: f64) -> String {
 
 pub fn fmt_g_prec(v: f64, prec: usize) -> String {
     if v == 0.0 {
-        return "0".into();
+        return if v.is_sign_negative() { "-0" } else { "0" }.into();
     }
     if !v.is_finite() {
         return if v.is_nan() {
@@ -458,6 +566,48 @@ pub fn fmt_g_prec(v: f64, prec: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn numbers_as_c_reads_them() {
+        for (s, want) in [
+            ("1e-3", 1e-3),
+            (" -2.5abc", -2.5),
+            ("0x1p-3", 0.125),
+            ("0X1.8", 1.5),
+            ("0x", 0.0),
+            ("1e", 1.0),
+            (".5e+1", 5.0),
+            ("infinity", f64::INFINITY),
+            ("1e400", f64::INFINITY),
+            ("0x10000000000000801p0", 18446744073709555712.0),
+            ("0x1p-1074", 5e-324),
+        ] {
+            assert_eq!(strtod(s), Some(want), "{s}");
+        }
+        assert!(strtod("nan").unwrap().is_nan());
+        for s in ["", "-", ".", "e5", "abc"] {
+            assert_eq!(strtod(s), None, "{s}");
+        }
+    }
+
+    #[test]
+    fn ini_numbers_out_of_range_are_errors() {
+        let ini = |section: &str, line: &str| {
+            let mut c = Config::default();
+            c.load_ini(&format!("[{section}]\n{line}\n")).map(|_| c)
+        };
+        for v in ["4294967304", "99999999999999999999", "-2147483649", "x"] {
+            assert!(ini("AlgoSettings", &format!("BlockSize = {v}")).is_err(), "{v}");
+        }
+        assert_eq!(ini("AlgoSettings", "BlockSize = 8 ; note").unwrap().block_size, 8);
+        for v in ["1e400", "-1e400", "1e-400", "0x1p9999", "x"] {
+            assert!(ini("GlobalSettings", &format!("AbsErrorBound = {v}")).is_err(), "{v}");
+        }
+        for (v, want) in [("0x1p-3", 0.125), ("0", 0.0), ("0e5", 0.0), ("inf", f64::INFINITY)] {
+            let c = ini("GlobalSettings", &format!("AbsErrorBound = {v}")).unwrap();
+            assert_eq!(c.abs_error_bound, want, "{v}");
+        }
+    }
 
     #[test]
     fn save_load_round_trip() {

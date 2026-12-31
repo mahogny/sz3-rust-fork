@@ -79,3 +79,73 @@ fn unknown_error_bound_mode_is_an_error() {
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("RELL"));
 }
+
+#[test]
+fn the_file_must_have_the_size_the_dimensions_give() {
+    let dir = work_dir("cli_file_size");
+    let z = dir.join("z.sz");
+    let _ = std::fs::remove_file(&z);
+    let z = z.to_str().unwrap();
+    for n in ["8191", "8193"] {
+        assert!(
+            !sz3(&["-f", "-i", INPUT, "-1", n, "-M", "ABS", "1e-3", "-z", z])
+                .status
+                .success()
+        );
+        assert!(!Path::new(z).exists());
+    }
+    // bytes after the last whole value do not count
+    let input = dir.join("odd.dat");
+    let mut bytes = std::fs::read(INPUT).unwrap();
+    bytes.extend([1, 2]);
+    std::fs::write(&input, bytes).unwrap();
+    ok(&[
+        "-f",
+        "-i",
+        input.to_str().unwrap(),
+        "-1",
+        "8192",
+        "-M",
+        "ABS",
+        "1e-3",
+        "-z",
+        z,
+    ]);
+}
+
+#[test]
+fn error_bounds_are_numbers() {
+    let dir = work_dir("cli_bounds");
+    let compress = |bound: &str| {
+        let z = dir.join(format!("{}.sz", bound.replace('.', "_")));
+        let args = [
+            "-f",
+            "-i",
+            INPUT,
+            "-1",
+            "8192",
+            "-M",
+            "ABS",
+            bound,
+            "-z",
+            z.to_str().unwrap(),
+        ];
+        sz3(&args).status.success().then(|| std::fs::read(&z).unwrap())
+    };
+    assert_eq!(compress("0x1p-4").unwrap(), compress("0.0625").unwrap());
+    assert!(compress("abc").is_none());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn file_names_need_not_be_utf8() {
+    use std::os::unix::ffi::OsStrExt;
+    let input = work_dir("cli_names").join(std::ffi::OsStr::from_bytes(b"\xe9.dat"));
+    std::fs::copy(INPUT, &input).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_sz3"))
+        .args(["-f", "-1", "8192", "-M", "ABS", "1e-3", "-i"])
+        .arg(&input)
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+}

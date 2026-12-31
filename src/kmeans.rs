@@ -93,7 +93,8 @@ impl CostCalculator {
 pub fn cluster(values: &[f32], k: usize) -> Option<Vec<f32>> {
     let n = values.len();
     let mut sorted = values.to_vec();
-    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    // A total order, as NaN may be among them.
+    sorted.sort_by(f32::total_cmp);
     let cost = CostCalculator::new(&sorted);
     let mut d = vec![0f32; k * n];
     let mut t = vec![0usize; k * n];
@@ -122,7 +123,8 @@ pub fn cluster(values: &[f32], k: usize) -> Option<Vec<f32>> {
             break;
         }
     }
-    if !found {
+    // SZ3 takes the largest count it tries for a failed search.
+    if !found || best_k == k {
         return None;
     }
     let k = best_k;

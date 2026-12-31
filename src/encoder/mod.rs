@@ -11,7 +11,7 @@ pub use huffman_v1::HuffmanEncoderV1;
 pub use segmented::SegmentedEncoder;
 
 use crate::bytes::Reader;
-use crate::error::{Error, Result, corrupt};
+use crate::error::{Error, Result, corrupt, with_room};
 
 /// Turns integer bins into a compact byte stream and back.
 pub trait Encoder {
@@ -148,15 +148,22 @@ impl<'a> BinStream<'a> {
         if self.at == 0 && self.decoded == self.total {
             return Ok(std::mem::take(&mut self.buf));
         }
-        let mut v = self.rest().to_vec();
+        let mut v = with_room(self.rest().len() + self.total - self.decoded)?;
+        v.extend_from_slice(self.rest());
         while !self.refill().is_empty() {
             v.extend_from_slice(&self.buf);
         }
         self.buf.clear();
-        match self.err.take() {
-            Some(e) => Err(e),
+        // The error stays, so nothing is decoded past it.
+        match &self.err {
+            Some(e) => Err(e.clone()),
             None => Ok(v),
         }
+    }
+
+    /// The error that ended the stream, if any.
+    pub fn error(&self) -> Option<&Error> {
+        self.err.as_ref()
     }
 
     /// Decodes what is left, so a damaged tail is still found, and returns the first error.

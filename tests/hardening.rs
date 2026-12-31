@@ -1,0 +1,232 @@
+//! Damaged streams, odd configurations and extreme values: errors instead of panics, and nothing
+//! compressed that cannot be read back.
+
+use sz3::bytes::{ByteWriter, Reader};
+use sz3::config::{Config, algo as A, eb};
+use sz3::encoder::{BinStream, Encoder, HuffmanEncoder, SegmentedEncoder};
+use sz3::lossless::{Lossless, Zstd};
+use sz3::mdz::{MdzReport, mdz_compress_2d};
+use sz3::{Error, SzData, compress, compress_size_bound, compress_with, decompress};
+
+fn abs_conf(dims: &[usize], algo: u8) -> Config {
+    let mut c = Config::new(dims).unwrap();
+    c.cmpr_algo = algo;
+    c.error_bound_mode = eb::ABS;
+    c.abs_error_bound = 1e-3;
+    c
+}
+
+fn wave(n: usize) -> Vec<f32> {
+    (0..n).map(|i| (i as f32 * 0.05).sin()).collect()
+}
+
+fn check<T: SzData>(conf: &Config, data: &[T]) {
+    let z = compress(conf, data).unwrap();
+    let (_, out) = decompress::<T>(&z).unwrap();
+    for (a, b) in data.iter().zip(&out) {
+        let (a, b) = (a.to_f64(), b.to_f64());
+        assert!(a == b || (a - b).abs() <= 1e-3 || a.is_nan() && b.is_nan(), "{a} {b}");
+    }
+}
+
+/// A stream around the given payload.
+fn stream(conf: &Config, payload: &[u8]) -> Vec<u8> {
+    let mut z = compress(&abs_conf(&[8], A::LOSSLESS), &[0f32; 8]).unwrap()[..8].to_vec();
+    z.put_u64(payload.len() as u64);
+    z.extend_from_slice(payload);
+    conf.save(&mut z).unwrap();
+    z
+}
+
+#[test]
+fn five_dimensions_are_refused_by_every_algorithm() {
+    let data = vec![1f32; 720];
+    for algo in [A::LOSSLESS, A::NOPRED, A::INTERP_LORENZO, A::INTERP, A::LORENZO_REG] {
+        for openmp in [false, true] {
+            let mut c = abs_conf(&[2, 3, 4, 5, 6], algo);
+            c.openmp = openmp;
+            assert!(matches!(compress(&c, &data), Err(Error::InvalidArgument(_))));
+            // constant data and a relative bound fall back to lossless
+            c.error_bound_mode = eb::REL;
+            assert!(compress(&c, &data).is_err());
+        }
+    }
+}
+
+#[test]
+fn a_block_whose_error_overflows_can_be_decompressed() {
+    // Blocks one value thick, which regression declines.
+    for dims in [&[7usize, 7, 7][..], &[17, 33], &[129]] {
+        let n: usize = dims.iter().product();
+        let mut data = wave(n);
+        data[n - 1] = f32::INFINITY;
+        check(&abs_conf(dims, A::LORENZO_REG), &data);
+        (data[n - 2], data[n - 1]) = (-3e38, 3e38);
+        check(&abs_conf(dims, A::LORENZO_REG), &data);
+        let mut data: Vec<f64> = data.iter().map(|&x| x as f64).collect();
+        (data[n - 2], data[n - 1]) = (-1.5e308, 1.5e308);
+        check(&abs_conf(dims, A::LORENZO_REG), &data);
+    }
+}
+
+#[test]
+fn streams_without_dimensions_are_corrupt() {
+    for algo in [A::LOSSLESS, A::NOPRED, A::BIOMD, A::INTERP, A::LORENZO_REG] {
+        for openmp in [false, true] {
+            let mut c = Config {
+                cmpr_algo: algo,
+                openmp,
+                ..Config::default()
+            };
+            (c.n, c.num, c.dims) = (0, 0, Vec::new());
+            let mut payload = 1i32.to_le_bytes().to_vec();
+            payload.extend([0; 40]);
+            assert!(matches!(
+                decompress::<f32>(&stream(&c, &payload)),
+                Err(Error::Corrupt(_))
+            ));
+        }
+    }
+}
+
+#[test]
+fn a_bin_stream_error_is_permanent() {
+    let mut calls = 0;
+    let mut s = BinStream::new(
+        3,
+        Box::new(|_: &mut [i32]| {
+            calls += 1;
+            Err(Error::Corrupt("damaged".into()))
+        }),
+    );
+    assert!(s.take_all().is_err());
+    assert!(s.finish().is_err());
+    assert_eq!(calls, 1);
+
+    // The payload claims more bits than its codes take.
+    let bins = [1, 2, 1];
+    let mut enc = HuffmanEncoder::new();
+    enc.preprocess_encode(&bins, 0);
+    let mut buf = Vec::new();
+    enc.encode(&bins, &mut buf).unwrap();
+    assert_eq!(buf[0], 3);
+    buf[0] = 4;
+    // decoding needs the table save writes
+    assert!(enc.decode(&mut Reader::new(&buf), 3).is_err());
+    assert!(enc.decode_stream(&mut Reader::new(&buf), 3).is_err());
+    let mut table = Vec::new();
+    enc.save(&mut table);
+    enc.load(&mut Reader::new(&table)).unwrap();
+    let mut s = enc.decode_stream(&mut Reader::new(&buf), 3).unwrap();
+    assert!(s.take_all().is_err());
+    assert!(s.finish().is_err());
+    // or bits without any bins
+    assert!(enc.decode_stream(&mut Reader::new(&buf), 0).is_err());
+}
+
+#[test]
+fn encoding_other_bins_than_counted_is_an_error() {
+    let mut bins = vec![2; 1000];
+    bins.extend([1, 3]);
+    let mut enc = HuffmanEncoder::new();
+    enc.preprocess_encode(&bins, 0);
+    assert!(enc.encode(&vec![1; 1002], &mut Vec::new()).is_err());
+    assert!(enc.encode(&bins, &mut Vec::new()).is_ok());
+    let mut enc = SegmentedEncoder::<HuffmanEncoder>::new(4);
+    for bad in [&[5, 1][..], &[-1], &[1, 7, 1]] {
+        enc.preprocess_encode(bad, 0);
+        assert!(enc.encode(bad, &mut Vec::new()).is_err());
+    }
+    enc.preprocess_encode(&[1, 7], 0);
+    assert!(enc.encode(&[1, 7], &mut Vec::new()).is_ok());
+}
+
+/// The payload of a compressed stream without its lossless layer.
+fn inner_payload(z: &[u8]) -> Vec<u8> {
+    let len = u64::from_le_bytes(z[8..16].try_into().unwrap()) as usize;
+    Zstd::default().decompress(&z[16..16 + len], 1 << 24).unwrap()
+}
+
+#[test]
+fn a_small_stream_claiming_many_values_fails_early() {
+    // An interpolation stream whose dimension is raised to 2^36: each claimed value would need one
+    // stored value, of which there are none left.
+    let mut c = abs_conf(&[64], A::INTERP);
+    let z = compress_with(&mut c, &[0f32; 64]).unwrap();
+    assert_eq!(c.cmpr_algo, A::INTERP);
+    let mut inner = inner_payload(&z);
+    let huge = 1usize << 36;
+    inner[..8].copy_from_slice(&(huge as u64).to_le_bytes());
+    let mut payload = Vec::new();
+    Zstd::default().compress(&inner, &mut payload, 1 << 20).unwrap();
+    c.set_dims(&[huge]).unwrap();
+    let t = std::time::Instant::now();
+    assert!(decompress::<f32>(&stream(&c, &payload)).is_err());
+    assert!(t.elapsed().as_secs() < 5);
+}
+
+#[test]
+fn shapes_beyond_the_address_space_are_errors() {
+    for openmp in [false, true] {
+        let mut c = abs_conf(&[1 << 62], A::INTERP_LORENZO);
+        c.openmp = openmp;
+        assert!(compress_size_bound::<f64>(&c) > 1 << 60);
+        assert!(compress::<f64>(&c, &[0.0; 4]).is_err());
+    }
+    // the padded blocks of a claimed shape do not fit in memory
+    let mut c = abs_conf(&[1 << 20, 1 << 20, 1 << 19], A::LORENZO_REG);
+    c.cmpr_algo = A::LORENZO_REG;
+    assert!(decompress::<f64>(&stream(&c, &[0; 64])).is_err());
+}
+
+#[test]
+fn an_interpolation_beta_below_one_is_refused() {
+    let mut c = abs_conf(&[40, 40, 40], A::INTERP);
+    c.interp_alpha = 1.25;
+    c.interp_beta = 0.5;
+    assert!(compress(&c, &wave(64000)).is_err());
+    c.interp_beta = 1.0;
+    check(&c, &wave(64000));
+}
+
+#[test]
+fn a_nan_absolute_bound_is_lossless() {
+    for mode in [eb::ABS, eb::ABS_AND_REL, eb::ABS_OR_REL] {
+        let mut c = abs_conf(&[1000], A::INTERP_LORENZO);
+        (c.error_bound_mode, c.abs_error_bound, c.rel_error_bound) = (mode, f64::NAN, 1e-2);
+        compress_with(&mut c, &wave(1000)).unwrap();
+        assert_eq!(c.cmpr_algo, A::LOSSLESS);
+    }
+}
+
+fn mdz(frames: usize, atoms: usize, data: &[f32], batch: usize, method: i32) -> sz3::Result<Vec<f32>> {
+    let mut c = abs_conf(&[frames, atoms], A::LORENZO_REG);
+    c.block_size = 128;
+    c.quantbin_cnt = 1024;
+    let mut out = vec![0f32; data.len()];
+    mdz_compress_2d(c, data, &mut out, batch, method, &mut MdzReport::default()).map(|_| out)
+}
+
+#[test]
+fn mdz_takes_short_trajectories_and_nan() {
+    let atoms = 300;
+    for (frames, batch) in [(5, 12), (11, 0), (15, 0), (18, 0), (19, 0), (23, 11)] {
+        let data = wave(frames * atoms);
+        let out = mdz(frames, atoms, &data, batch, -1).unwrap();
+        assert!(data.iter().zip(&out).all(|(a, b)| (a - b).abs() <= 1e-3));
+    }
+    for k in 0..40 {
+        let mut data = wave(20 * atoms);
+        for j in 0..1 + k % 7 {
+            data[(k * 37 + j * 61) % atoms] = f32::NAN;
+        }
+        for method in [-1, 2, 3, 4] {
+            let out = mdz(20, atoms, &data, 0, method).unwrap();
+            let same = |a: f32, b: f32| (a - b).abs() <= 1e-3 || a.is_nan() && b.is_nan();
+            assert!(data.iter().zip(&out).all(|(&a, &b)| same(a, b)), "{k} {method}");
+        }
+    }
+    for method in [-2, 5] {
+        assert!(mdz(20, atoms, &wave(20 * atoms), 0, method).is_err());
+    }
+}

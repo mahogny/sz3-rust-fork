@@ -29,6 +29,16 @@ pub fn data_range<T: SzFloat>(data: &[T]) -> T {
     mx - mn
 }
 
+/// `std::min`, which keeps a NaN first argument where `f64::min` drops it.
+fn min(a: f64, b: f64) -> f64 {
+    if b < a { b } else { a }
+}
+
+/// `std::max`, as [`min`].
+fn max(a: f64, b: f64) -> f64 {
+    if a < b { b } else { a }
+}
+
 pub fn factorial(n: usize) -> usize {
     (1..=n).product::<usize>().max(1)
 }
@@ -56,8 +66,8 @@ pub fn cal_abs_error_bound<T: SzFloat>(conf: &mut Config, data: &[T], range: Opt
         eb::REL => conf.rel_error_bound * range(),
         eb::PSNR => abs_eb_from_psnr(conf.psnr_error_bound, 0.99, range()),
         eb::L2NORM => (3.0 / conf.num as f64).sqrt() * conf.l2norm_error_bound,
-        eb::ABS_AND_REL => conf.abs_error_bound.min(conf.rel_error_bound * range()),
-        eb::ABS_OR_REL => conf.abs_error_bound.max(conf.rel_error_bound * range()),
+        eb::ABS_AND_REL => min(conf.abs_error_bound, conf.rel_error_bound * range()),
+        eb::ABS_OR_REL => max(conf.abs_error_bound, conf.rel_error_bound * range()),
         _ => return Err(Error::InvalidArgument("Error bound mode not supported".into())),
     };
     conf.error_bound_mode = eb::ABS;
@@ -80,9 +90,10 @@ pub struct Quality {
     pub ac_eff: f64,
 }
 
+/// Compares two data sets of the same size, which must not be empty.
 pub fn verify(ori: &[f64], dec: &[f64]) -> Quality {
     let n = ori.len() as f64;
-    let (mut max, mut min) = (ori[0], ori[0]);
+    let (mut hi, mut lo) = (ori[0], ori[0]);
     let mut max_diff = (dec[0] - ori[0]).abs();
     let mut maxpw = 0f64;
     let (mut sum1, mut sum2, mut l2sum) = (0f64, 0f64, 0f64);
@@ -94,13 +105,13 @@ pub fn verify(ori: &[f64], dec: &[f64]) -> Quality {
     let (mean1, mean2) = (sum1 / n, sum2 / n);
     let (mut sum3, mut sum4, mut sum, mut prod) = (0f64, 0f64, 0f64, 0f64);
     for i in 0..ori.len() {
-        max = max.max(ori[i]);
-        min = min.min(ori[i]);
+        hi = max(hi, ori[i]);
+        lo = min(lo, ori[i]);
         let err = (dec[i] - ori[i]).abs();
         if ori[i] != 0.0 {
-            maxpw = maxpw.max(err / ori[i].abs());
+            maxpw = max(maxpw, err / ori[i].abs());
         }
-        max_diff = max_diff.max(err);
+        max_diff = max(max_diff, err);
         prod += (ori[i] - mean1) * (dec[i] - mean2);
         sum3 += (ori[i] - mean1) * (ori[i] - mean1);
         sum4 += (dec[i] - mean2) * (dec[i] - mean2);
@@ -108,10 +119,10 @@ pub fn verify(ori: &[f64], dec: &[f64]) -> Quality {
     }
     let ac_eff = (prod / n) / (sum3 / n).sqrt() / (sum4 / n).sqrt();
     let mse = sum / n;
-    let range = max - min;
+    let range = hi - lo;
     Quality {
-        min,
-        max,
+        min: lo,
+        max: hi,
         range,
         max_abs_err: max_diff,
         max_rel_err: max_diff / range,

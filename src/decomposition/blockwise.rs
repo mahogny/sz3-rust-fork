@@ -4,7 +4,7 @@ use super::{Decomposition, dims_array};
 use crate::blockwise::Padded;
 use crate::bytes::Reader;
 use crate::config::Config;
-use crate::error::{Result, corrupt};
+use crate::error::{Result, corrupt, zeros};
 use crate::predictor::{Kernel, LorenzoPredictor, Predictor, lorenzo_predict, regression_predict};
 use crate::quantizer::Quantizer;
 use crate::types::SzFloat;
@@ -46,9 +46,9 @@ impl<T: SzFloat, const N: usize, P: Predictor<T, N>, Q: Quantizer<T>> Decomposit
 {
     fn compress(&mut self, conf: &Config, data: &mut [T]) -> Result<Vec<i32>> {
         let dims = dims_array::<N>(conf)?;
-        let mut padded = Padded::new(Some(&data[..conf.num]), dims, self.padding);
+        let mut padded = Padded::new(Some(&data[..conf.num]), dims, self.padding)?;
         let mut block = padded.block_iter(Self::block_size(conf)?);
-        let mut bins = vec![0i32; conf.num];
+        let mut bins = zeros::<i32>(conf.num)?;
         let mut k = 0usize;
         loop {
             let use_main = self.predictor.precompress(&block, &padded.buf);
@@ -109,7 +109,7 @@ impl<T: SzFloat, const N: usize, P: Predictor<T, N>, Q: Quantizer<T>> Decomposit
             return corrupt("blockwise: fewer bins than the grid consumes");
         }
         let dims = dims_array::<N>(conf)?;
-        let mut padded = Padded::<T, N>::new(None, dims, self.padding);
+        let mut padded = Padded::<T, N>::new(None, dims, self.padding)?;
         let mut block = padded.block_iter(Self::block_size(conf)?);
         let mut k = 0;
         loop {
@@ -120,35 +120,38 @@ impl<T: SzFloat, const N: usize, P: Predictor<T, N>, Q: Quantizer<T>> Decomposit
             let mut err = Ok(());
             let specialized = match (p.kernel(), self.quantizer.linear_kernel()) {
                 (Kernel::Lorenzo1, Some((q, unpred, ui))) => {
-                    block.for_each(|pos, _| {
+                    block.for_each_while(|pos, _| {
                         let pred = lorenzo_predict::<T, N, 1>(buf, pos, &ds);
                         match q.recover(pred, bins[k], unpred, ui) {
                             Ok(v) => buf[pos] = v,
                             Err(e) => err = Err(e),
                         }
                         k += 1;
+                        err.is_ok()
                     });
                     true
                 }
                 (Kernel::Lorenzo2, Some((q, unpred, ui))) => {
-                    block.for_each(|pos, _| {
+                    block.for_each_while(|pos, _| {
                         let pred = lorenzo_predict::<T, N, 2>(buf, pos, &ds);
                         match q.recover(pred, bins[k], unpred, ui) {
                             Ok(v) => buf[pos] = v,
                             Err(e) => err = Err(e),
                         }
                         k += 1;
+                        err.is_ok()
                     });
                     true
                 }
                 (Kernel::Regression(c), Some((q, unpred, ui))) => {
-                    block.for_each(|pos, idx| {
+                    block.for_each_while(|pos, idx| {
                         let pred = regression_predict::<T, N>(&c, idx);
                         match q.recover(pred, bins[k], unpred, ui) {
                             Ok(v) => buf[pos] = v,
                             Err(e) => err = Err(e),
                         }
                         k += 1;
+                        err.is_ok()
                     });
                     true
                 }
@@ -156,13 +159,14 @@ impl<T: SzFloat, const N: usize, P: Predictor<T, N>, Q: Quantizer<T>> Decomposit
             };
             if !specialized {
                 let q = &mut self.quantizer;
-                block.for_each(|pos, idx| {
+                block.for_each_while(|pos, idx| {
                     let pred = p.predict(buf, pos, idx, &ds);
                     match q.recover(pred, bins[k]) {
                         Ok(v) => buf[pos] = v,
                         Err(e) => err = Err(e),
                     }
                     k += 1;
+                    err.is_ok()
                 });
             }
             err?;

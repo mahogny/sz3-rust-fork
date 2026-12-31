@@ -53,8 +53,23 @@ impl<T: SzFloat, const N: usize, E: Encoder + Default> Predictor<T, N> for Compo
                 sid = i;
             }
         }
+        // A block whose summed error overflows loses to a predictor that declined, whose error is
+        // f64::MAX. SZ3 then records no selection, though its decoder reads one for every block.
+        if !valid[sid] {
+            match (0..errors.len())
+                .filter(|&i| valid[i])
+                .reduce(|a, b| if errors[b] < errors[a] { b } else { a })
+            {
+                Some(i) => sid = i,
+                None => {
+                    // All declined, as they will again when decompressing, so the fallback is used.
+                    self.selection.push(sid as i32);
+                    return false;
+                }
+            }
+        }
         self.sid = sid;
-        valid[sid]
+        true
     }
 
     fn precompress_block_commit(&mut self) {

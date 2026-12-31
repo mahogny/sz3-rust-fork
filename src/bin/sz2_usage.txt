@@ -1,0 +1,49 @@
+Note: below are the supported command line arguments in SZ2 style
+Usage: sz <options>
+Options:
+* operation type:
+	-z <compressed file>: the compression operation with an optionally specified output file.
+                          (the compressed file will be named as <input_file>.sz if not specified)
+	-x <decompressed file>: the decompression operation with an optionally specified output file
+                      (the decompressed file will be named as <cmpred_file>.out if not specified)
+	-p: print meta data (configuration info)
+	-h: print the help information
+	-v: print the version number
+* data type:
+	-f: single precision (float type)
+	-d: double precision (double type)
+* configuration file: 
+	-c <configuration file> : configuration file sz.config
+* error control: (the error control parameters here will overwrite the setting in sz.config)
+	-M <error bound mode> : 10 options as follows. 
+		ABS (absolute error bound)
+		REL (value range based error bound, so a.k.a., VR_REL)
+		ABS_AND_REL (using min{ABS, REL})
+		ABS_OR_REL (using max{ABS, REL})
+		PSNR (peak signal-to-noise ratio)
+		NORM (norm2 error : sqrt(sum(xi-xi')^2)
+	-A <absolute error bound>: specifying absolute error bound
+	-R <value_range based relative error bound>: specifying relative error bound
+	-S <PSNR>: specifying PSNR
+	-N <normErr>: specifying normErr
+* input data file:
+	-i <original data file> : original data file
+	-s <compressed data file> : compressed data file in decompression
+* output type of decompressed file: 
+	-b (by default) : decompressed file stored in binary format
+	-t : decompressed file stored in text format
+* dimensions: 
+	-1 <nx> : dimension for 1D data such as data[nx]
+	-2 <nx> <ny> : dimensions for 2D data such as data[ny][nx]
+	-3 <nx> <ny> <nz> : dimensions for 3D data such as data[nz][ny][nx] 
+	-4 <nx> <ny> <nz> <np>: dimensions for 4D data such as data[np][nz][ny][nx] 
+* print compression results: 
+	-a : print compression results such as distortions
+* examples: 
+	sz -z -f -c sz.config -i testdata/x86/testfloat_8_8_128.dat -3 8 8 128
+	sz -z -f -c sz.config -M ABS -A 1E-3 -i testdata/x86/testfloat_8_8_128.dat -3 8 8 128
+	sz -x -f -s testdata/x86/testfloat_8_8_128.dat.sz -3 8 8 128
+	sz -x -f -s testdata/x86/testfloat_8_8_128.dat.sz -i testdata/x86/testfloat_8_8_128.dat -3 8 8 128 -a
+	sz -z -d -c sz.config -i testdata/x86/testdouble_8_8_128.dat -3 8 8 128
+	sz -x -d -s testdata/x86/testdouble_8_8_128.dat.sz -3 8 8 128
+	sz -p -s testdata/x86/testdouble_8_8_128.dat.sz

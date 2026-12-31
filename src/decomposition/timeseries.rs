@@ -57,7 +57,7 @@ impl<T: SzFloat, P: Predictor<T, 1>, Q: Quantizer<T>> Decomposition<T> for TimeS
             // SZ3 pads for the predictor alone; the fallback's reach is covered too, which only
             // differs where SZ3 would read before its buffer.
             let padding = self.predictor.padding().max(self.fallback.padding());
-            let mut padded = Padded::<T, 1>::new(Some(&data[..points]), [points], padding);
+            let mut padded = Padded::<T, 1>::new(Some(&data[..points]), [points], padding)?;
             let mut block = padded.block_iter(bs);
             loop {
                 let use_main = self.predictor.precompress(&block, &padded.buf);
@@ -106,7 +106,7 @@ impl<T: SzFloat, P: Predictor<T, 1>, Q: Quantizer<T>> Decomposition<T> for TimeS
             }
         } else {
             let padding = self.predictor.padding().max(self.fallback.padding());
-            let mut padded = Padded::<T, 1>::new(None, [points], padding);
+            let mut padded = Padded::<T, 1>::new(None, [points], padding)?;
             let mut block = padded.block_iter(bs);
             loop {
                 let use_main = self.predictor.predecompress(&block)?;
