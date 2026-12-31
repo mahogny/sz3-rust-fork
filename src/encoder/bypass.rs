@@ -8,7 +8,9 @@ use crate::error::Result;
 pub struct BypassEncoder;
 
 impl Encoder for BypassEncoder {
-    fn preprocess_encode(&mut self, _: &[i32], _: i32) {}
+    fn preprocess_encode(&mut self, _: &[i32], _: i32) -> Result<()> {
+        Ok(())
+    }
     fn save(&self, _: &mut Vec<u8>) {}
     fn encode(&self, bins: &[i32], out: &mut Vec<u8>) -> Result<()> {
         out.put_slice(bins);

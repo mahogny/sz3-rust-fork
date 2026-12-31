@@ -238,7 +238,7 @@ fn sampled_ratio<T: SzFloat, D: Decomposition<T>>(
         bins.extend(d.compress(conf, &mut cur)?);
     }
     let mut enc = HuffmanEncoder::new();
-    enc.preprocess_encode(&bins, state_num.unwrap_or(d.out_range().1));
+    enc.preprocess_encode(&bins, state_num.unwrap_or(d.out_range().1))?;
     let mut buf = Vec::new();
     d.save(&mut buf)?;
     enc.save(&mut buf);

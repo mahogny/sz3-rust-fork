@@ -104,3 +104,14 @@ def test_init_and_overrides_as_in_pysz():
         for protocol in range(pickle.HIGHEST_PROTOCOL + 1):
             with pytest.raises(TypeError):
                 pickle.dumps(c, protocol)
+
+
+def test_subclass_with_its_own_reduce():
+    import copy
+
+    class Copyable(szConfig):
+        def __reduce__(self):
+            return Copyable, self.dims
+
+    assert copy.copy(Copyable(3, 4)).dims == (3, 4)
+    assert copy.deepcopy(Copyable(5)).dims == (5,)

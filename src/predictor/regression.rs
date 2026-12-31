@@ -122,7 +122,7 @@ impl<T: SzFloat, const N: usize, E: Encoder + Default> Predictor<T, N> for Regre
                 .out_range()
                 .1
                 .max(self.quantizer_liner.out_range().1);
-            enc.preprocess_encode(&self.coeff_bins, states);
+            enc.preprocess_encode(&self.coeff_bins, states)?;
             enc.save(out);
             enc.encode(&self.coeff_bins, out)?;
         }
@@ -134,6 +134,8 @@ impl<T: SzFloat, const N: usize, E: Encoder + Default> Predictor<T, N> for Regre
         if n > ((N + 1) as u64).saturating_mul(blocks.thick as u64) {
             return corrupt("more regression coefficients than blocks");
         }
+        self.coeff_bins.clear();
+        self.coeff_index = 0;
         if n > 0 {
             self.quantizer_independent.load(r)?;
             self.quantizer_liner.load(r)?;
@@ -142,7 +144,6 @@ impl<T: SzFloat, const N: usize, E: Encoder + Default> Predictor<T, N> for Regre
             enc.load(r, n)?;
             self.coeff_bins = enc.decode(r, n)?;
             self.current_coeffs = [T::ZERO; 5];
-            self.coeff_index = 0;
         }
         Ok(())
     }

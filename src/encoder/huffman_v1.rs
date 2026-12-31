@@ -105,7 +105,9 @@ impl HuffmanEncoderV1 {
 
 impl Encoder for HuffmanEncoderV1 {
     // Only decodes data version 3.3.2; encode reports it.
-    fn preprocess_encode(&mut self, _: &[i32], _: i32) {}
+    fn preprocess_encode(&mut self, _: &[i32], _: i32) -> Result<()> {
+        Ok(())
+    }
     fn save(&self, _: &mut Vec<u8>) {}
     fn encode(&self, _: &[i32], _: &mut Vec<u8>) -> Result<()> {
         Err(Error::Unsupported(

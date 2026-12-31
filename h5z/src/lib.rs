@@ -496,6 +496,11 @@ fn process<T: SzData>(conf: &mut Config, input: &[u8], decompress: bool) -> FRes
 /// a chunk of another size would make HDF5 read past it. Streams that SZ3's library or tools wrote carry no type.
 fn match_dataset(cd: &[c_uint], chunk: &mut Config) -> FResult<()> {
     let dataset = conf_from_cd(cd)?;
+    if dataset.num == 0 {
+        // The placeholder of a dataset created where the filter was not installed, so that
+        // set_local did not run. The chunk is all there is to go by, as in SZ3.
+        return Ok(());
+    }
     if dataset.num != chunk.num {
         return fail(
             Kind::PlineCallback,
@@ -521,7 +526,13 @@ fn stored_raw(cd: &[c_uint]) -> bool {
 
 fn filter_impl(flags: c_uint, cd: &[c_uint], input: &[u8]) -> FResult<Option<Vec<u8>>> {
     if cd.is_empty() {
-        // special data such as strings, which are not values
+        // Special data such as strings, which are not values, is stored raw.
+        if flags & H5Z_FLAG_REVERSE != 0 && input.starts_with(&SZ3_MAGIC_NUMBER.to_le_bytes()) {
+            return fail(
+                Kind::PlineCallback,
+                "SZ3 HDF5 filter: a compressed chunk in a dataset without filter settings, which was created without the filter",
+            );
+        }
         return Ok(None);
     }
     let decompress = flags & H5Z_FLAG_REVERSE != 0;
@@ -687,6 +698,16 @@ mod tests {
                 "word {word}, bit {bit}"
             );
         }
+        // a dataset created without the filter, with the settings of cdvalueHelper.py or none
+        let mut placeholder = Config::new(&[1]).unwrap();
+        (placeholder.n, placeholder.num, placeholder.dims) = (0, 0, Vec::new());
+        let mut b = Vec::new();
+        placeholder.save(&mut b).unwrap();
+        let unset = [vec![version_int(SZ3_DATA_VER)], words(&b)].concat();
+        let out = filter_impl(H5Z_FLAG_REVERSE, &unset, &z).unwrap().unwrap();
+        assert_eq!(out.len(), input.len());
+        assert!(filter_impl(H5Z_FLAG_REVERSE, &[], &z).is_err());
+        assert!(filter_impl(H5Z_FLAG_REVERSE, &[], &input).unwrap().is_none());
         // damaged, however short
         for n in [0, 15, 40, 159, 600] {
             assert!(filter_impl(H5Z_FLAG_REVERSE, &good, &input[..n]).is_err());

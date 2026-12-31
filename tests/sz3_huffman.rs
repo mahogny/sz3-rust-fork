@@ -20,7 +20,7 @@ struct Encoded {
 
 fn encode(bins: &[i32]) -> Encoded {
     let mut enc = HuffmanEncoder::new();
-    enc.preprocess_encode(bins, 0);
+    enc.preprocess_encode(bins, 0).unwrap();
     let (mut tree, mut data) = (Vec::new(), Vec::new());
     enc.save(&mut tree);
     enc.encode(bins, &mut data).unwrap();
@@ -277,8 +277,8 @@ fn stable_bytes() {
     assert_eq!(e.data, data);
     // Independent of what the encoder was used for before.
     let mut enc = HuffmanEncoder::new();
-    enc.preprocess_encode(&laplace(1000, 3.0, 0, 7), 0);
-    enc.preprocess_encode(&bins, 0);
+    enc.preprocess_encode(&laplace(1000, 3.0, 0, 7), 0).unwrap();
+    enc.preprocess_encode(&bins, 0).unwrap();
     let mut t = Vec::new();
     enc.save(&mut t);
     assert_eq!(t.len(), enc.size_est());
@@ -290,9 +290,9 @@ fn stable_bytes() {
 fn copies_are_independent() {
     let bins = laplace(3000, 4.0, 10, 8);
     let mut enc = HuffmanEncoder::new();
-    enc.preprocess_encode(&bins, 0);
+    enc.preprocess_encode(&bins, 0).unwrap();
     let copy = enc.clone();
-    enc.preprocess_encode(&[1, 2, 3], 0);
+    enc.preprocess_encode(&[1, 2, 3], 0).unwrap();
     let mut buf = Vec::new();
     copy.save(&mut buf);
     copy.encode(&bins, &mut buf).unwrap();
@@ -307,7 +307,7 @@ fn copies_are_independent() {
 fn refuses_bins_it_was_not_built_for() {
     let refused = |built: &[i32], bins: &[i32]| {
         let mut enc = HuffmanEncoder::new();
-        enc.preprocess_encode(built, 0);
+        enc.preprocess_encode(built, 0).unwrap();
         matches!(enc.encode(bins, &mut Vec::new()), Err(Error::InvalidArgument(_)))
     };
     assert!(refused(&[1, 3, 3], &[1, 3, 9])); // outside the range
@@ -411,7 +411,7 @@ fn mutations_never_panic() {
 
 fn segmented_round_trip(bins: &[i32]) -> Vec<i32> {
     let mut enc = SegmentedEncoder::<HuffmanEncoder>::new(64);
-    enc.preprocess_encode(bins, 0);
+    enc.preprocess_encode(bins, 0).unwrap();
     let mut buf = Vec::new();
     enc.save(&mut buf);
     assert!(buf.len() <= enc.size_est());

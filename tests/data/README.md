@@ -5,3 +5,7 @@ Test data from SZ3 (https://github.com/szcompressor/SZ3), under tests/data/SZ3-L
 
 `streams/3.3.2/regression_only.sz`: written by SZ3 3.3.2's `sz3` from the 49x40 floats that
 `regression_only_data_of_3_3_2` in `tests/hardening.rs` computes, with regression as the only predictor, ABS 0.01.
+
+`streams/3.3.2/regression_only_3d.sz`: the same settings for 14x13x20 floats, `500 + 20 sin(.3 i) cos(.2 j + .1 k)`
+plus noise. 3.3.2
+predicted some of them from memory before the data.

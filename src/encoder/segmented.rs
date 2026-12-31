@@ -34,7 +34,7 @@ fn other_bins() -> Error {
 }
 
 impl<E: Encoder + Default> Encoder for SegmentedEncoder<E> {
-    fn preprocess_encode(&mut self, bins: &[i32], state_num: i32) {
+    fn preprocess_encode(&mut self, bins: &[i32], state_num: i32) -> Result<()> {
         self.segments.clear();
         self.sizes.clear();
         self.encoders.clear();
@@ -45,17 +45,18 @@ impl<E: Encoder + Default> Encoder for SegmentedEncoder<E> {
             if n < 0 || n as usize >= bins.len() - k {
                 // reported by encode
                 self.malformed = true;
-                return;
+                return Ok(());
             }
             let seg = bins[k + 1..k + 1 + n as usize].to_vec();
             if n > 0 {
                 let mut e = E::default();
-                e.preprocess_encode(&seg, state_num);
+                e.preprocess_encode(&seg, state_num)?;
                 self.encoders.push(e);
             }
             self.segments.push(seg);
             k += n as usize + 1;
         }
+        Ok(())
     }
 
     fn save(&self, out: &mut Vec<u8>) {
@@ -162,7 +163,7 @@ mod tests {
     fn round_trip() {
         let bins = vec![3, 1, 2, 3, 0, 2, 100000, 7, 1, 5];
         let mut enc = SegmentedEncoder::<HuffmanEncoder>::new(12);
-        enc.preprocess_encode(&bins, 0);
+        enc.preprocess_encode(&bins, 0).unwrap();
         let mut buf = Vec::new();
         enc.save(&mut buf);
         enc.encode(&bins, &mut buf).unwrap();

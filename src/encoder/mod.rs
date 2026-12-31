@@ -17,7 +17,7 @@ use crate::error::{Error, Result, corrupt, with_room};
 pub trait Encoder {
     /// Builds the code from the bins to be encoded. `state_num > 0` says the bins lie in
     /// `[0, state_num)`; it is only a hint.
-    fn preprocess_encode(&mut self, bins: &[i32], state_num: i32);
+    fn preprocess_encode(&mut self, bins: &[i32], state_num: i32) -> Result<()>;
     /// Appends the code table.
     fn save(&self, out: &mut Vec<u8>);
     /// Appends the encoded bins; they must be the ones `preprocess_encode` saw.

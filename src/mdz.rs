@@ -131,11 +131,11 @@ impl<T: SzFloat> ExaaltCompressor<T> {
         }
         let mut buf = Vec::new();
         self.quantizer.save(&mut buf);
-        self.encoder.preprocess_encode(&quant, self.quantizer.out_range().1);
+        self.encoder.preprocess_encode(&quant, self.quantizer.out_range().1)?;
         self.encoder.save(&mut buf);
         self.encoder.encode(&quant, &mut buf)?;
         self.encoder
-            .preprocess_encode(&pred, ln.wrapping_mul(2).wrapping_add(1));
+            .preprocess_encode(&pred, ln.wrapping_mul(2).wrapping_add(1))?;
         self.encoder.save(&mut buf);
         self.encoder.encode(&pred, &mut buf)?;
         self.lossless.compress(&buf, out, cap)

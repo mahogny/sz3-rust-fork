@@ -61,8 +61,8 @@ impl SzConfig {
         Ok(())
     }
 
-    /// Not supported, as in pysz; the default would lose the settings.
-    fn __reduce_ex__(&self, _protocol: i32) -> PyResult<()> {
+    /// Not supported, as in pysz; the default would lose the settings. Subclasses may define it.
+    fn __reduce__(&self) -> PyResult<()> {
         Err(PyTypeError::new_err("szConfig cannot be pickled or copied"))
     }
 

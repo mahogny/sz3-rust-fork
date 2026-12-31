@@ -107,7 +107,7 @@ fn a_bin_stream_error_is_permanent() {
     // The payload claims more bits than its codes take.
     let bins = [1, 2, 1];
     let mut enc = HuffmanEncoder::new();
-    enc.preprocess_encode(&bins, 0);
+    enc.preprocess_encode(&bins, 0).unwrap();
     let mut buf = Vec::new();
     enc.encode(&bins, &mut buf).unwrap();
     assert_eq!(buf[0], 3);
@@ -130,15 +130,15 @@ fn encoding_other_bins_than_counted_is_an_error() {
     let mut bins = vec![2; 1000];
     bins.extend([1, 3]);
     let mut enc = HuffmanEncoder::new();
-    enc.preprocess_encode(&bins, 0);
+    enc.preprocess_encode(&bins, 0).unwrap();
     assert!(enc.encode(&vec![1; 1002], &mut Vec::new()).is_err());
     assert!(enc.encode(&bins, &mut Vec::new()).is_ok());
     let mut enc = SegmentedEncoder::<HuffmanEncoder>::new(4);
     for bad in [&[5, 1][..], &[-1], &[1, 7, 1]] {
-        enc.preprocess_encode(bad, 0);
+        enc.preprocess_encode(bad, 0).unwrap();
         assert!(enc.encode(bad, &mut Vec::new()).is_err());
     }
-    enc.preprocess_encode(&[1, 7], 0);
+    enc.preprocess_encode(&[1, 7], 0).unwrap();
     assert!(enc.encode(&[1, 7], &mut Vec::new()).is_ok());
 }
 
@@ -238,12 +238,12 @@ fn bins_that_were_not_counted_are_refused() {
     for step in [1, 1 << 20] {
         let seen = [0, 0, 1, 3].map(|b| b * step);
         let mut enc = HuffmanEncoder::new();
-        enc.preprocess_encode(&seen, 0);
+        enc.preprocess_encode(&seen, 0).unwrap();
         assert!(enc.encode(&seen, &mut Vec::new()).is_ok());
         assert!(enc.encode(&[0, 0, 1, 1, 2].map(|b| b * step), &mut Vec::new()).is_err());
     }
     let mut enc = SegmentedEncoder::<HuffmanEncoder>::new(4);
-    enc.preprocess_encode(&[1, 7], 0);
+    enc.preprocess_encode(&[1, 7], 0).unwrap();
     for other in [&[2, 8, 9][..], &[1, 8], &[1, 7, 0], &[]] {
         assert!(enc.encode(other, &mut Vec::new()).is_err());
     }
@@ -253,7 +253,7 @@ fn bins_that_were_not_counted_are_refused() {
 fn encoders_can_be_reused() {
     let table = |bins: &[i32]| {
         let mut e = SegmentedEncoder::<HuffmanEncoder>::new(4);
-        e.preprocess_encode(bins, 0);
+        e.preprocess_encode(bins, 0).unwrap();
         let mut b = Vec::new();
         e.save(&mut b);
         b
@@ -263,12 +263,12 @@ fn encoders_can_be_reused() {
     assert!(e.load(&mut Reader::new(&[1, 0, 0, 0, 5, 2, 0, 0, 0]), 1000).is_err());
     assert!(e.decode(&mut Reader::new(&[0; 16]), 6).is_err());
     // encoding, then loading, and the reverse
-    e.preprocess_encode(&[1, 7], 0);
+    e.preprocess_encode(&[1, 7], 0).unwrap();
     e.load(&mut Reader::new(&table(&[0])), 1000).unwrap();
     e.save(&mut Vec::new());
     assert!(e.encode(&[1, 7], &mut Vec::new()).is_err());
     e.load(&mut Reader::new(&table(&[1, 9])), 1000).unwrap();
-    e.preprocess_encode(&[5, 3, 3, 3, 3, 3], 0);
+    e.preprocess_encode(&[5, 3, 3, 3, 3, 3], 0).unwrap();
     assert!(e.decode(&mut Reader::new(&[0; 16]), 2).is_err());
 
     let mut v1 = HuffmanEncoderV1::new();
@@ -439,7 +439,7 @@ fn mdz_takes_a_few_atoms() {
 fn a_code_table_cannot_hold_more_symbols_than_bins() {
     let bins: Vec<i32> = (0..100).collect();
     let mut enc = HuffmanEncoder::new();
-    enc.preprocess_encode(&bins, 0);
+    enc.preprocess_encode(&bins, 0).unwrap();
     let mut table = Vec::new();
     enc.save(&mut table);
     let mut dec = HuffmanEncoder::new();
@@ -520,4 +520,10 @@ fn regression_only_data_of_3_3_2() {
         let x = 500.0 + 20.0 * (0.05 * i as f64).sin() * (0.03 * j as f64).cos() + noise;
         assert!((x - *v as f64).abs() <= 0.0101, "{i} {j}: {x} {v}");
     }
+}
+
+#[test]
+fn data_that_3_3_2_predicted_from_other_memory_is_refused() {
+    let z = include_bytes!("data/streams/3.3.2/regression_only_3d.sz");
+    assert!(matches!(decompress::<f32>(z), Err(sz3::Error::Unsupported(_))));
 }

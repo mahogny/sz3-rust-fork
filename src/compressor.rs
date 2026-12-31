@@ -10,7 +10,7 @@ use crate::bytes::{ByteWriter, Reader};
 use crate::config::Config;
 use crate::decomposition::Decomposition;
 use crate::encoder::{BinStream, Encoder};
-use crate::error::{Error, Result, corrupt};
+use crate::error::{Error, Result, corrupt, with_room};
 use crate::lossless::Lossless;
 use crate::types::SzFloat;
 
@@ -61,8 +61,8 @@ impl<T: SzFloat, D: Decomposition<T>, E: Encoder, L: Lossless> GenericCompressor
                 "the decomposition's output range must start from 0".into(),
             ));
         }
-        self.encoder.preprocess_encode(&bins, hi);
-        let mut buf = Vec::with_capacity(self.decomposition.size_est() + self.encoder.size_est() + bins.len());
+        self.encoder.preprocess_encode(&bins, hi)?;
+        let mut buf = with_room(self.decomposition.size_est() + self.encoder.size_est() + bins.len())?;
         self.decomposition.save(&mut buf)?;
         self.encoder.save(&mut buf);
         buf.put_u64(bins.len() as u64);

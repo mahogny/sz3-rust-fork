@@ -144,7 +144,9 @@ impl<'a> Reader<'a> {
             return corrupt("array length exceeds the compressed buffer");
         }
         let bytes = self.take(n as usize * T::SIZE)?;
-        Ok(bytes.chunks_exact(T::SIZE).map(T::read_le).collect())
+        let mut v = with_room(n as usize)?;
+        v.extend(bytes.chunks_exact(T::SIZE).map(T::read_le));
+        Ok(v)
     }
 }
 

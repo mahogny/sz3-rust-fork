@@ -2,7 +2,7 @@ use super::Decomposition;
 use crate::bytes::Reader;
 use crate::config::Config;
 use crate::encoder::BinStream;
-use crate::error::{Result, corrupt};
+use crate::error::{Result, corrupt, with_room};
 use crate::quantizer::Quantizer;
 use crate::types::SzFloat;
 
@@ -19,10 +19,13 @@ impl<Q> NoPredictionDecomposition<Q> {
 
 impl<T: SzFloat, Q: Quantizer<T>> Decomposition<T> for NoPredictionDecomposition<Q> {
     fn compress(&mut self, conf: &Config, data: &mut [T]) -> Result<Vec<i32>> {
-        Ok(data[..conf.num]
-            .iter_mut()
-            .map(|d| self.quantizer.quantize_and_overwrite(d, T::ZERO))
-            .collect())
+        let mut bins = with_room(conf.num)?;
+        bins.extend(
+            data[..conf.num]
+                .iter_mut()
+                .map(|d| self.quantizer.quantize_and_overwrite(d, T::ZERO)),
+        );
+        Ok(bins)
     }
 
     fn decompress(&mut self, conf: &Config, bins: &[i32], out: &mut [T]) -> Result<()> {

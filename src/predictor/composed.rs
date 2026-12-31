@@ -105,7 +105,7 @@ impl<T: SzFloat, const N: usize, E: Encoder + Default> Predictor<T, N> for Compo
         out.put_u64(self.selection.len() as u64);
         if !self.selection.is_empty() {
             let mut enc = E::default();
-            enc.preprocess_encode(&self.selection, self.predictors.len() as i32);
+            enc.preprocess_encode(&self.selection, self.predictors.len() as i32)?;
             enc.save(out);
             enc.encode(&self.selection, out)?;
         }

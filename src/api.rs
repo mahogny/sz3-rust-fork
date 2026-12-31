@@ -506,11 +506,15 @@ fn decompress_payload<T: SzData>(conf: &mut Config, payload: &[u8]) -> Result<Ve
     if T::FLOAT_SIZE == 4 {
         let mut v = zeros::<f32>(conf.num)?;
         decompress_impl(conf, payload, &mut v)?;
-        Ok(v.into_iter().map(|x| T::from_f64_rounded(x as f64)).collect())
+        let mut out = with_room(v.len())?;
+        out.extend(v.into_iter().map(|x| T::from_f64_rounded(x as f64)));
+        Ok(out)
     } else {
         let mut v = zeros::<f64>(conf.num)?;
         decompress_impl(conf, payload, &mut v)?;
-        Ok(v.into_iter().map(T::from_f64_rounded).collect())
+        let mut out = with_room(v.len())?;
+        out.extend(v.into_iter().map(T::from_f64_rounded));
+        Ok(out)
     }
 }
 

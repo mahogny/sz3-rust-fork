@@ -125,9 +125,9 @@ impl<T: SzFloat, const N: usize, P: Predictor<T, N>, Q: Quantizer<T>> Decomposit
         let mut block = padded.block_iter(Self::block_size(conf)?);
         loop {
             let use_main = self.predictor.predecompress(&block)?;
-            if dense && !use_main && !block.neighbours_precede() {
+            if dense && !use_main && !block.neighbours_known() {
                 return Err(Error::Unsupported(
-                    "this data was predicted from values that SZ3 3.3.2 did not decompress first; it cannot read it either"
+                    "SZ3 3.3.2 predicted this data from memory outside of it or values decompressed later, so it cannot be restored reliably"
                         .into(),
                 ));
             }

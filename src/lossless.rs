@@ -1,7 +1,7 @@
 //! The last stage of the pipeline: a general-purpose lossless codec over the encoded bytes.
 
 use crate::bytes::ByteWriter;
-use crate::error::{Error, Result, corrupt, zeros};
+use crate::error::{Error, Result, corrupt, with_room, zeros};
 
 /// The zstd calls the codec needs, on [`zstd_pure_rs`].
 #[cfg(not(feature = "c-zstd"))]
@@ -140,7 +140,9 @@ impl Lossless for Bypass {
         if src.len() > max_len {
             return corrupt("bypass lossless: payload exceeds the allowed capacity");
         }
-        Ok(src.to_vec())
+        let mut v = with_room(src.len())?;
+        v.extend_from_slice(src);
+        Ok(v)
     }
 }
 

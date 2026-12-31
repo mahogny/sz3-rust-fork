@@ -5,6 +5,7 @@
 #define H5Z_FILTER_SZ3 32024
 
 #include "hdf5.h"
+#include "H5PLextern.h"
 
 #define H5Z_SZ3_EB_ABS 0
 #define H5Z_SZ3_EB_REL 1

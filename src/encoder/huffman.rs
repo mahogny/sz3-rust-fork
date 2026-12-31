@@ -193,14 +193,16 @@ impl HuffmanEncoder {
                 "Huffman: more distinct bins than a uint32 counts".into(),
             ));
         }
-        self.lens = vec![0; d];
+        self.lens = zeros(d)?;
         if d == 1 {
             return Ok(());
         }
         // Ascending frequency, ties by bin.
-        let mut order: Vec<u32> = (0..d as u32).collect();
+        let mut order: Vec<u32> = with_room(d)?;
+        order.extend(0..d as u32);
         order.sort_unstable_by_key(|&i| (freq[i as usize], i));
-        let mut a: Vec<u64> = order.iter().map(|&i| freq[i as usize]).collect();
+        let mut a: Vec<u64> = with_room(d)?;
+        a.extend(order.iter().map(|&i| freq[i as usize]));
         minimum_redundancy(&mut a);
 
         // Clamp to MAX_LEN, then move the deepest leaves shorter than MAX_LEN down until Kraft holds.
@@ -508,17 +510,17 @@ impl HuffmanEncoder {
 }
 
 /// Frequency of each `bin - off` in `0..span`.
-fn count_dense(bins: &[i32], off: u32, span: usize) -> Vec<u64> {
+fn count_dense(bins: &[i32], off: u32, span: usize) -> Result<Vec<u64>> {
     // Four counters per bin only pay off for small tables and many bins.
     if span * 16 > 8 << 20 || bins.len() < 4096 || bins.len() > u32::MAX as usize {
-        let mut f = vec![0u64; span];
+        let mut f = zeros::<u64>(span)?;
         for &b in bins {
             f[(b as u32).wrapping_sub(off) as usize] += 1;
         }
-        return f;
+        return Ok(f);
     }
     // Runs of one bin make one counter a store-to-load chain; four counters break it.
-    let mut f4 = vec![0u32; 4 * span];
+    let mut f4 = zeros::<u32>(4 * span)?;
     let (f0, rest) = f4.split_at_mut(span);
     let (f1, rest) = rest.split_at_mut(span);
     let (f2, f3) = rest.split_at_mut(span);
@@ -532,9 +534,9 @@ fn count_dense(bins: &[i32], off: u32, span: usize) -> Vec<u64> {
         f2[(c[2] as u32).wrapping_sub(off) as usize] += 1;
         f3[(c[3] as u32).wrapping_sub(off) as usize] += 1;
     }
-    (0..span)
-        .map(|k| f0[k] as u64 + f1[k] as u64 + f2[k] as u64 + f3[k] as u64)
-        .collect()
+    let mut f = with_room(span)?;
+    f.extend((0..span).map(|k| f0[k] as u64 + f1[k] as u64 + f2[k] as u64 + f3[k] as u64));
+    Ok(f)
 }
 
 /// Moffat and Katajainen, "In-place calculation of minimum-redundancy codes" (1995): `a` holds the
@@ -585,10 +587,10 @@ fn minimum_redundancy(a: &mut [u64]) {
 }
 
 impl Encoder for HuffmanEncoder {
-    fn preprocess_encode(&mut self, bins: &[i32], _state_num: i32) {
+    fn preprocess_encode(&mut self, bins: &[i32], _state_num: i32) -> Result<()> {
         *self = HuffmanEncoder::new();
         if bins.is_empty() {
-            return;
+            return Ok(());
         }
         let (mut mn, mut mx) = ([bins[0]; 8], [bins[0]; 8]);
         let (chunks, rest) = bins.as_chunks::<8>();
@@ -607,31 +609,38 @@ impl Encoder for HuffmanEncoder {
         let off = mn as u32;
         let top = (mx as u32).wrapping_sub(off) as u64;
         self.dense = top < 4096.max(2 * bins.len() as u64);
-        let mut freq = Vec::new();
+        let mut freq: Vec<u64>;
         if self.dense {
-            let f = count_dense(bins, off, top as usize + 1);
+            let f = count_dense(bins, off, top as usize + 1)?;
+            let distinct = f.iter().filter(|&&c| c != 0).count();
+            self.syms = with_room(distinct)?;
+            freq = with_room(distinct)?;
             for (k, &c) in f.iter().enumerate() {
                 if c != 0 {
                     self.syms.push(k as u64);
                     freq.push(c);
                 }
             }
-            self.dense_codes = vec![0; top as usize + 1];
+            self.dense_codes = zeros(top as usize + 1)?;
         } else {
             let mut m: HashMap<u32, u64> = HashMap::new();
             for &b in bins {
+                m.try_reserve(1).map_err(|_| Error::OutOfMemory(m.len()))?;
                 *m.entry((b as u32).wrapping_sub(off)).or_insert(0) += 1;
             }
-            let mut kv: Vec<(u32, u64)> = m.into_iter().collect();
+            let mut kv: Vec<(u32, u64)> = with_room(m.len())?;
+            kv.extend(m);
+            self.syms = with_room(kv.len())?;
+            freq = with_room(kv.len())?;
             kv.sort_unstable();
             for (k, c) in kv {
                 self.syms.push(k as u64);
                 freq.push(c);
             }
         }
-        // At most 2^32 distinct i32 bins, so this cannot fail.
-        self.build_lengths(&freq).expect("distinct bins fit in u32");
+        self.build_lengths(&freq)?;
         self.build_codes();
+        Ok(())
     }
 
     fn size_est(&self) -> usize {
@@ -672,7 +681,9 @@ impl Encoder for HuffmanEncoder {
         }
         let start = out.len();
         // The bins preprocess_encode counted take payload_bits.
-        out.resize(start + self.payload_bits.div_ceil(8) as usize + 8, 0);
+        let size = self.payload_bits.div_ceil(8) as usize + 8;
+        out.try_reserve(size).map_err(|_| Error::OutOfMemory(size))?;
+        out.resize(start + size, 0);
         let buf = &mut out[start..];
         let off = self.offset as u32;
         let mut acc: u64 = 0;
@@ -827,7 +838,7 @@ mod tests {
 
     fn round_trip(bins: &[i32]) -> Vec<u8> {
         let mut enc = HuffmanEncoder::new();
-        enc.preprocess_encode(bins, 0);
+        enc.preprocess_encode(bins, 0).unwrap();
         let mut buf = Vec::new();
         enc.save(&mut buf);
         enc.encode(bins, &mut buf).unwrap();

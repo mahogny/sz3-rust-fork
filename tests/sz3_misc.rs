@@ -192,7 +192,7 @@ fn encoder_round_trip<E: Encoder + Default>() {
     let data: Vec<i32> = (0..1000).map(|i| i % 100).collect();
     let (mut table, mut payload) = (Vec::new(), Vec::new());
     let mut enc = E::default();
-    enc.preprocess_encode(&data, 100);
+    enc.preprocess_encode(&data, 100).unwrap();
     enc.encode(&data, &mut payload).unwrap();
     enc.save(&mut table);
 

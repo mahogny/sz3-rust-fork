@@ -1100,7 +1100,7 @@ impl<T: SzFloat> Decomposition<T> for BioMdDecomposition<T> {
         if raw > r.remaining() as u64 {
             return corrupt("BioMD: corrupt stream");
         }
-        self.raw_bits = r.take(raw as usize)?.to_vec();
+        self.raw_bits = r.vec::<u8>(raw)?;
         let mut ok = self.step.is_finite()
             && self.step > 0.0
             && waters <= self.atoms as u64

@@ -38,6 +38,7 @@ impl std::error::Error for Error {}
 pub type Result<T> = std::result::Result<T, Error>;
 
 /// `n` zeros, or an error where `vec!` would abort: for sizes that come from the data or a stream.
+/// Small or gradually growing vectors, such as a quantizer's unpredictable values, may still abort.
 /// The allocator provides them zeroed, so large buffers cost nothing until they are used.
 pub(crate) fn zeros<T: bytemuck::Zeroable>(n: usize) -> Result<Vec<T>> {
     bytemuck::allocation::try_zeroed_vec(n).map_err(|()| Error::OutOfMemory(n))

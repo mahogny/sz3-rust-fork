@@ -142,15 +142,16 @@ impl<const N: usize> Block<N> {
     }
 
     /// Whether in a [`Padded::dense`] grid all first-order neighbours of this block's elements are
-    /// decoded before them. Those before the start of a row are elsewhere in the data, which may come
-    /// later; those before the start of the data are not in it.
-    pub fn neighbours_precede(&self) -> bool {
+    /// known: decoded before them, or at most two values before the start of the data, where SZ3 3.3.2
+    /// found the allocator's bookkeeping, next to zero as a number. Further back was other memory.
+    pub fn neighbours_known(&self) -> bool {
         let mut ok = true;
         self.for_each_while(|pos, _| {
             let pos = pos - self.base;
             for subset in 1..1usize << N {
                 let back: usize = (0..N).filter(|i| subset >> i & 1 == 1).map(|i| self.strides[i]).sum();
                 let Some(mut q) = pos.checked_sub(back) else {
+                    ok &= back - pos <= 2;
                     continue;
                 };
                 let mut earlier = std::cmp::Ordering::Equal;

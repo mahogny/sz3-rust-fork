@@ -2,7 +2,7 @@
 
 - Format: 1
 - Upstream: SZ3 3.4.0, commit 36430a96a491484f1774ec3e256d9573cc35e410
-- Audited: 2026-12-31, 4 rounds
+- Audited: 2026-12-31, 5 rounds
 - Not covered: none known
 
 Streams are byte-identical for the same input, settings and zstd version (1.5.7), except as listed here and for
@@ -42,9 +42,16 @@ Only the choice of levels is affected, and with it the ratio, by less than 1% in
 - Upstream: returns them to HDF5; see SZ3-B003 and SZ3-B024
 - Here: an error, except for the raw chunks SZ3 3.3.2 stored, whose size another filter may have changed
 
-HDF5 does not tell a filter the size of its chunks, so the check relies on the filter's settings in the file, `cd_values`.
-Unreadable ones are an error. A file whose settings were altered to a readable but wrong type, or to those of a dataset
-with raw chunks, can still make HDF5 read past a chunk. HDF5 itself would have to check that.
+HDF5 does not tell a filter the size of its chunks, so the check relies on the filter's settings in the file,
+`cd_values`. Unreadable ones are an error. It is not possible, and a damaged or crafted file can still make HDF5 read
+past a chunk, where the settings
+
+- hold no element count, because the dataset was created without the filter. The type is then also the chunk's, and
+  streams of the library, which state none, are read as `float`
+- are those of a dataset with raw chunks, or missing
+- were altered to a readable but wrong type
+
+HDF5 itself would have to check the size that a filter returns.
 
 ### SZ3-D006: zstd is zstd-pure-rs
 - Reason: portability
@@ -85,3 +92,12 @@ See SZ3-B015.
 - Here: keeps it in memory, and does not print that name
 
 See SZ3-B028.
+
+### SZ3-D011: Running out of memory can end the program
+- Reason: portability
+- Output: none
+- Upstream: throws `std::bad_alloc`, which the caller can catch
+- Here: an error for buffers whose size comes from the data or a stream; elsewhere Rust aborts the program
+
+The rest are small buffers, and lists that grow while compressing, such as those of unpredictable values and of BioMD's
+symbols.

@@ -2,7 +2,7 @@
 
 - Format: 1
 - Upstream: SZ3 3.4.0, commit 36430a96a491484f1774ec3e256d9573cc35e410
-- Audited: 2026-12-31, 4 rounds
+- Audited: 2026-12-31, 5 rounds
 - Not covered: the ParaView reader, which is not ported, big-endian and 32-bit targets
 
 ### SZ3-B001: ALGO_LORENZO_REG writes streams that cannot be decompressed
@@ -27,7 +27,8 @@ succeeds; decompression fails with "ran out of predictor selections while decomp
 affected.
 
 Suggested fix: take the minimum among the valid predictors only, and record a selection when all decline. The bytes of
-streams that can be decompressed today do not change. The original decompresses the streams the port writes.
+streams that can be decompressed today do not change, except with bounds near the largest value of the type, where data
+now stored losslessly may be coded. The original decompresses the streams the port writes.
 
 ### SZ3-B002: mdz reads past the end of short trajectories
 - Type: memory (CWE-125)
@@ -240,12 +241,12 @@ Suggested fix: use the largest `double` below `floor(bound) + 0.5` where the sum
 - Upstream: found in 36430a96a491; latest checked: 36430a96a491 (2026-12-31); reported: no
 - Port: fixed
 
-`size_t stride = 1U << (level - 1)` shifts an `unsigned int`, which is undefined from level 33. That takes a dimension above
-2^32 and an `interpAnchorStride` of 0. The processor drops the high bits of the count, so level 33 gives a stride of 1
-instead of 2^32, points are visited again, and more bins are written than the buffer holds.
+`size_t stride = 1U << (level - 1)` shifts an `unsigned int`, which is undefined from level 33. That takes a dimension
+above 2^32 and an `interpAnchorStride` of 0. The processor drops the high bits of the count, so level 33 gives a
+stride of 1 instead of 2^32, points are visited again, and more bins are written than the buffer holds.
 
-Data of that size was not tried. With the shift reduced to 12 levels to imitate it, 5000 values give a heap-buffer-overflow,
-a write, at line 158.
+Data of that size was not tried. With the shift reduced to 12 levels to imitate it, 5000 values give a
+heap-buffer-overflow, a write, at line 158.
 
 Suggested fix: `size_t(1) << (level - 1)`.
 
@@ -447,8 +448,8 @@ Suggested fix: take the type from `cd_values`.
 The output may take twice the size of the data. A sample of 10 frames of so few atoms needs more for its code tables,
 and the `std::length_error` is not caught.
 
-Reproduction: a random walk of 10000 frames of 3 atoms: `mdz walk.f32 -3 10000 3 3 -r 1e-3`; or 2 frames of 24 atoms with
-`-r 1e-6 1 4`.
+Reproduction: a random walk of 10000 frames of 3 atoms: `mdz walk.f32 -3 10000 3 3 -r 1e-3`; or 2 frames of 24 atoms
+with `-r 1e-6 1 4`.
 
 Suggested fix: add a constant to the size.
 
@@ -497,8 +498,8 @@ Suggested fix: refuse that name.
 
 The first frame is padded for the predictor, but not for the Lorenzo predictor used where that declines a block.
 
-Reproduction: regression as the only predictor, 5 x 10 `double`, block size 1, no reference frame: heap-buffer-overflow, a
-read of 8 bytes. `mdz` does not use such a configuration.
+Reproduction: regression as the only predictor, 5 x 10 `double`, block size 1, no reference frame:
+heap-buffer-overflow, a read of 8 bytes. `mdz` does not use such a configuration.
 
 Suggested fix: pad for both, as `BlockwiseDecomposition` does.
 
@@ -531,14 +532,37 @@ Suggested fix: compare the dimensions of a chunk with those of its share.
 - Upstream: found in 36430a96a491; latest checked: 36430a96a491 (2026-12-31); reported: no
 - Port: fixed
 
-Blocks one value thick are predicted by the first-order Lorenzo predictor instead. 3.3.2 did not pad the grid for it, so at
-the start of a row it used the end of the one before. 3.4.0 pads, for 3.3.2's data too, and finds zeros there.
+Blocks one value thick are predicted by the first-order Lorenzo predictor instead. 3.3.2 did not pad the grid for it,
+so at the start of a row it used the end of the one before. 3.4.0 pads, for 3.3.2's data too, and finds zeros there.
 
 Reproduction: 97 x 200 `float`, `500 + 20 sin(.05 x) cos(.03 y)` with noise of 0.01, compressed by 3.3.2 with
-ALGO_LORENZO_REG, `Lorenzo = No`, `Lorenzo2ndOrder = No`, `Regression = Yes`, ABS 1e-2. 3.4.0 decompresses it with errors of
-0.11 in the last row, and no message.
+ALGO_LORENZO_REG, `Lorenzo = No`, `Lorenzo2ndOrder = No`, `Regression = Yes`, ABS 1e-2. 3.4.0 decompresses it with
+errors of 0.11 in the last row, and no message.
 
 3.3.2 has a bug of its own here: most 3-D and 4-D data with such blocks was predicted from values that are not yet
-decompressed when needed, and cannot be read by any version. The port refuses it.
+decompressed when needed, and cannot be read by any version. Where the second of three dimensions leaves a block one
+value thick, it was predicted from the memory before the data. 3.3.2 can read that back only where the memory holds
+the same values as when compressing, and for 12 x 13 x 2000 `float` it does not. The stream does not tell, so the port
+refuses all data of both kinds, including some that 3.3.2 reads.
 
-Suggested fix: do not pad for data before 3.4.0, and refuse blocks that depend on later ones.
+Suggested fix: do not pad for data before 3.4.0, and refuse blocks that depend on later ones or on memory before the
+data.
+
+### SZ3-B032: The HDF5 filter returns compressed chunks as values if the dataset has no filter settings
+- Type: validation (CWE-125)
+- Effect: memory-read
+- Trigger: rare-valid-input
+- Severity: medium
+- Security: possible
+- Evidence: reproduced
+- Location: tools/H5Z-SZ3/src/H5Z_SZ3.cpp:276, H5Z_filter_sz3_impl
+- Upstream: found in 36430a96a491; latest checked: 36430a96a491 (2026-12-31); reported: no
+- Port: fixed
+
+Without `cd_values` every chunk is taken for data that is stored raw, such as strings. HDF5 stores none if a dataset is
+created without options where the filter is not installed. Chunks compressed by the library and added with
+`write_direct_chunk` are then read as they are: garbage, without an error, and HDF5 reads past them.
+
+Reproduction: such a dataset with one chunk of 30 million floats and a stream of 1000: h5py crashes (SIGBUS).
+
+Suggested fix: refuse a chunk that starts with SZ3's magic number.
