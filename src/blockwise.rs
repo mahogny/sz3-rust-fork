@@ -4,7 +4,7 @@
 //! The data is copied into a buffer with `padding` zero layers before the start of every
 //! dimension, so predictors can read neighbours at negative offsets without bounds logic.
 
-use crate::error::{Error, Result};
+use crate::error::{Error, Result, zeros};
 use crate::types::SzFloat;
 
 pub struct Padded<T, const N: usize> {
@@ -30,7 +30,7 @@ impl<T: SzFloat, const N: usize> Padded<T, N> {
         }
         let base = padding * strides.iter().sum::<usize>();
         let mut p = Padded {
-            buf: T::zeros(s)?,
+            buf: zeros(s)?,
             base,
             dims,
             strides,
@@ -54,7 +54,7 @@ impl<T: SzFloat, const N: usize> Padded<T, N> {
         let mut p = Padded::new(None, dims, 0)?;
         p.base = p.strides.iter().sum();
         let len = p.buf.len().checked_add(p.base).ok_or(Error::OutOfMemory(usize::MAX))?;
-        p.buf = T::zeros(len)?;
+        p.buf = zeros(len)?;
         Ok(p)
     }
 

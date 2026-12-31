@@ -196,7 +196,8 @@ decode to other values than with `-fwrapv`. The result has no meaning either way
 
 `#pragma float_control(precise, on)` lets clang fuse multiplications and additions, even with `-ffp-contract=off`. On
 ARM, regression coefficients then differ in the last bits from those on x86-64 without FMA. All streams of 3.4.0
-decompress within the bound everywhere (for those of 3.3.2 see SZ3-B034), but the same input does not give the same
+decompress within the bound everywhere (except for
+SZ3-B037; for those of 3.3.2 see SZ3-B034), but the same input does not give the same
 bytes. Seen in 6 of 692 test cases.
 
 ### SZ3-B012: mdz sorts data that may hold NaN
@@ -228,6 +229,8 @@ Integers are coded as `double` within `floor(bound) + 0.49`, so that rounding th
 
 Reproduction: 1000 `int64_t` values `(i % 8) * 2^45 + (i % 7 == 0)`, ABS 2^47, ALGO_LORENZO_REG: the largest error is
 2^47 + 1. A relative bound on data with a range of about 9e15 does the same with the default algorithm.
+
+Bounds from 2^53 are exceeded by one in the port too: the difference of two values is then rounded itself.
 
 Suggested fix: use the largest `double` below `floor(bound) + 0.5` where the sum reaches it.
 
@@ -605,10 +608,10 @@ Suggested fix: document it; HDF5 would have to load the plugin or refuse.
 - Upstream: found in 36430a96a491; latest checked: 36430a96a491 (2026-12-31); reported: no
 - Port: partial
 
-Compilers may fuse `a * b + c` into one operation that rounds once: clang does by default on ARM, such as Apple Silicon,
-GCC and clang do with `-march=native` on x86. SZ3 3.3.2 did not prevent it, so its predictions differ slightly from
-those of other builds, and the differences add up. 3.4.0 never fuses. It reads its own data anywhere, but not that of
-such a 3.3.2. The commit that changed it (9d46d94) says so, but the program gives no error.
+Compilers may fuse `a * b + c` into one operation that rounds once: clang does by default on ARM, such as Apple
+Silicon, GCC and clang do with `-march=native` on x86. SZ3 3.3.2 did not prevent it, so its predictions differ
+slightly from those of other builds, and the differences add up. 3.4.0 does not fuse these (but see SZ3-B037), and
+cannot read the data of such a 3.3.2. The commit that changed it (9d46d94) says so, but the program gives no error.
 
 Reproduction: 1000 x 1000 `float`, `300 + 20 sin(.01 x) + 10 cos(.013 y)` with noise of 0.01, compressed on an Apple
 Silicon Mac by 3.3.2 with default options, ABS 1e-4. 3.3.2 decompresses it within the bound, 3.4.0 with errors of 8.2
@@ -650,3 +653,25 @@ Suggested fix: refuse it.
 `sz.verify(None, None)` ends with a segmentation fault.
 
 Suggested fix: declare the arguments `not None`.
+
+### SZ3-B037: Values near the largest float decompress to infinities in a build without fused multiply-adds
+- Type: portability
+- Effect: wrong-result
+- Trigger: rare-valid-input
+- Severity: medium
+- Security: no
+- Evidence: reproduced
+- Location: include/SZ3/predictor/LorenzoPredictor.hpp, predict
+- Upstream: found in 36430a96a491; latest checked: 36430a96a491 (2026-12-31); reported: no
+- Port: fixed
+
+The second-order Lorenzo predictor is the only one 3.4.0 does not protect from fused multiply-adds. Its factors are
+powers of two, so they matter only where a product overflows: `2 * a - b` is infinite, but not if fused. Clang on ARM
+fuses by default. Its streams then count on predictions that other builds do not get.
+
+Reproduction: 100000 `float`, a random walk in which every fourth run of 2500 values is `-FLT_MAX`, as for missing
+data, default options, ABS 1e-3. Compressed by 3.4.0 built with `clang -O3` on an Apple Silicon Mac, and decompressed
+by a build with `-ffp-contract=off`: 20112 of the 25000 missing values are wrong, with no message.
+
+Suggested fix: use `nofma` there too, and when decompressing repeat the prediction with `std::fma` where it is not
+finite. Other builds code such a value as unpredictable, so this suits the data of all.

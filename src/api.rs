@@ -533,7 +533,7 @@ fn fused(conf: &Config) -> bool {
 
 /// [`decompress_impl`] into other floats, one for one.
 fn decompress_as<F: SzFloat, T>(conf: &Config, payload: &[u8], out: &mut [T], from: impl Fn(F) -> T) -> Result<()> {
-    let mut v = F::zeros(conf.num)?;
+    let mut v = zeros::<F>(conf.num)?;
     decompress_impl(conf, payload, &mut v)?;
     for (o, x) in out.iter_mut().zip(v) {
         *o = from(x);
@@ -632,7 +632,7 @@ fn decompress_omp<F: SzFloat>(conf: &Config, cmp: &[u8], out: &mut [F]) -> Resul
     // Without an outer dimension the chunks lie one after the other in the output.
     let mut gathered = Vec::new();
     let mut rest = if outer > 1 {
-        gathered = F::zeros(conf.num)?;
+        gathered = zeros::<F>(conf.num)?;
         &mut gathered[..]
     } else {
         &mut out[..conf.num]

@@ -610,3 +610,19 @@ fn a_negative_bound_stores_values_as_they_are() {
         assert_eq!(x, v);
     }
 }
+
+#[test]
+fn overflowing_lorenzo_predictions_of_fused_builds() {
+    let streams: [&[u8]; 3] = [
+        include_bytes!("data/streams/3.4.0-fused/lorenzo2_1d.sz"),
+        include_bytes!("data/streams/3.4.0-fused/lorenzo2_2d.sz"),
+        include_bytes!("data/streams/3.4.0-fused/lorenzo2_3d.sz"),
+    ];
+    for z in streams {
+        for (i, v) in decompress::<f32>(z).unwrap().1.into_iter().enumerate() {
+            let missing = (i / 100) % 3 == 1;
+            let x = if missing { -f32::MAX } else { (i as f32 * 0.05).sin() };
+            assert!((x as f64 - v as f64).abs() <= 1e-3, "{i}: {x} {v}");
+        }
+    }
+}

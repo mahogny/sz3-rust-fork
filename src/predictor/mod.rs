@@ -5,6 +5,7 @@ mod lorenzo;
 mod regression;
 
 pub use composed::ComposedPredictor;
+pub(crate) use lorenzo::lorenzo2_fused;
 pub use lorenzo::{LorenzoPredictor, lorenzo_predict};
 pub use regression::{RegressionPredictor, regression_predict};
 

@@ -4,7 +4,6 @@ use std::fmt::{Debug, Display};
 use std::ops::{Add, Div, Mul, Neg, Sub};
 
 use crate::bytes::Pod;
-use crate::error::{Result, with_room};
 
 /// Floating-point element types the prediction pipeline works on (`f32`, `f64`).
 ///
@@ -49,6 +48,8 @@ pub trait SzFloat:
     fn mul_plus(self, b: Self, c: Self) -> Self {
         self * b + c
     }
+    /// `self * b + c`, rounded once.
+    fn mul_add(self, b: Self, c: Self) -> Self;
     /// The same in double precision.
     #[inline(always)]
     fn mul_plus_f64(a: f64, b: f64, c: f64) -> f64 {
@@ -58,7 +59,8 @@ pub trait SzFloat:
 
 /// A float whose predictions are computed with fused multiply-adds, as in SZ3 3.3.2 when built for ARM
 /// or with `-march=native`. See [`crate::Config::fused`].
-#[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd, bytemuck::Zeroable)]
+#[repr(transparent)]
 pub struct Fused<T>(pub T);
 
 macro_rules! impl_fused {
@@ -89,11 +91,6 @@ macro_rules! impl_fused {
             #[inline]
             fn read_le(b: &[u8]) -> Self {
                 Fused(<$t>::read_le(b))
-            }
-            fn zeros(n: usize) -> Result<Vec<Self>> {
-                let mut v = with_room(n)?;
-                v.resize(n, Fused(0.0));
-                Ok(v)
             }
         }
         impl SzFloat for Fused<$t> {
@@ -140,8 +137,12 @@ macro_rules! impl_fused {
                 Fused(SzFloat::from_bits_u64(b))
             }
             #[inline(always)]
-            fn mul_plus(self, b: Self, c: Self) -> Self {
+            fn mul_add(self, b: Self, c: Self) -> Self {
                 Fused(self.0.mul_add(b.0, c.0))
+            }
+            #[inline(always)]
+            fn mul_plus(self, b: Self, c: Self) -> Self {
+                self.mul_add(b, c)
             }
             #[inline(always)]
             fn mul_plus_f64(a: f64, b: f64, c: f64) -> f64 {
@@ -190,6 +191,10 @@ impl SzFloat for f32 {
         f32::round(self)
     }
     #[inline(always)]
+    fn mul_add(self, b: Self, c: Self) -> Self {
+        f32::mul_add(self, b, c)
+    }
+    #[inline(always)]
     fn is_finite(self) -> bool {
         f32::is_finite(self)
     }
@@ -233,6 +238,10 @@ impl SzFloat for f64 {
     #[inline(always)]
     fn round(self) -> Self {
         f64::round(self)
+    }
+    #[inline(always)]
+    fn mul_add(self, b: Self, c: Self) -> Self {
+        f64::mul_add(self, b, c)
     }
     #[inline(always)]
     fn is_finite(self) -> bool {

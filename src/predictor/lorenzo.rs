@@ -127,3 +127,26 @@ pub fn lorenzo_predict<T: SzFloat, const N: usize, const L: usize>(d: &[T], pos:
         _ => T::ZERO,
     }
 }
+
+/// Second-order [`lorenzo_predict`] with fused multiply-adds. The factors are powers of two, so it
+/// differs only where a product overflows and the sum does not.
+#[cold]
+pub fn lorenzo2_fused<T: SzFloat, const N: usize>(d: &[T], pos: usize, ds: &[usize; N]) -> T {
+    let weights = [1, -2, 1];
+    let extent = |dim: usize| if dim < N { 3 } else { 1 };
+    let stride = |dim: usize| if dim < N { ds[dim - 1] } else { 0 };
+    // In the order of lorenzo_predict: 2 a - b, then the others one by one.
+    let first = d[pos - 1];
+    let mut p = T::c(2).mul_add(first, -d[pos - 2]);
+    for (k, wk) in weights.iter().enumerate().take(extent(2)) {
+        for (j, wj) in weights.iter().enumerate().take(extent(1)) {
+            for (i, wi) in weights.iter().enumerate() {
+                if k + j > 0 {
+                    let x = d[pos - (k * stride(2) + j * stride(1) + i)];
+                    p = T::c(-(wk * wj * wi)).mul_add(x, p);
+                }
+            }
+        }
+    }
+    p
+}
