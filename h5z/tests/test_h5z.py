@@ -6,6 +6,7 @@ With the C++ sz3 CLI given, chunks written by this filter are decoded by C++ SZ3
 compressed by C++ SZ3 is read through this filter.
 """
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -76,6 +77,17 @@ def main():
                 v = f[k][...]
                 ok = ok and v.size > 0 and np.all(np.isfinite(v))
         check("previous-data-version-reads-back", ok)
+
+    # a mandatory filter on a type 3.3.2 stored raw: change it, and copy it from the cache
+    old = os.path.join(tmp, "old.h5")
+    shutil.copy(os.path.join(HERE, "data", "bool_3.3.2.h5"), old)
+    v = np.arange(1000) % 3 == 0
+    with h5py.File(old, "a") as f:
+        ok = np.array_equal(f["a"][...], v)
+        f["a"][0] = v[0] = False
+        f.copy("a", "b")
+    with h5py.File(old, "r") as f:
+        check("raw-chunks-of-3.3.2-can-be-changed", ok and all(np.array_equal(f[k][...], v) for k in "ab"))
 
     # the filter twice, the second without settings, as h5py makes it
     with h5py.File(os.path.join(tmp, "twice.h5"), "w") as f:

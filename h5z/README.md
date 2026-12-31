@@ -43,8 +43,8 @@ Also:
   refused, unless the algorithm is `ALGO_LOSSLESS`. Files that exist can be read.
 - A chunk that is written again is decompressed and compressed once more, and can then exceed the bound. So can the copy
   of a dataset that is open (`H5Ocopy`, `f.copy`).
-- HDF5 1.14.6 can crash when copying an open dataset that has fletcher32, also with gzip instead of SZ3. Open the file
-  again and copy by name (SZ3-B039).
+- HDF5 1.14.6 can crash when copying an open dataset that has fletcher32, gzip or shuffle after SZ3, also with another
+  compressor instead of SZ3. Open the file again and copy by name (SZ3-B039).
 - SZ3 has no checksum: add fletcher32 after it to detect damaged chunks.
 - `h5repack` exits with 0 and writes an uncompressed copy if it cannot load the filter.
 

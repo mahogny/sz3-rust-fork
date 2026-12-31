@@ -512,8 +512,7 @@ unsafe extern "C" fn set_local(dcpl: hid_t, type_id: hid_t, space: hid_t) -> her
     }
 }
 
-/// A malloc'ed copy of `v`, which HDF5 frees.
-/// A copy of `v` in a buffer of `room` bytes, at least as many as `v` has.
+/// A malloc'ed copy of `v`, which HDF5 frees, in a buffer of `room` bytes, at least as many as `v` has.
 fn malloc_copy(v: &[u8], room: usize) -> FResult<*mut c_void> {
     assert!(room >= v.len());
     // SAFETY: a fresh allocation of at least v.len() bytes, which are filled.
@@ -674,6 +673,12 @@ fn filter_impl(flags: c_uint, cd: &[c_uint], input: &[u8]) -> FResult<Option<Vec
         c
     } else {
         let mut c = conf_from_cd(cd)?;
+        // A dataset of 3.3.2 of a type it did not support, whose chunks are raw (see stored_raw).
+        // One that starts like a stream could not be read, and fails below.
+        let no_version = cd[0] & 0xff != 0;
+        if no_version && c.num == 0 && !input.starts_with(&SZ3_MAGIC_NUMBER.to_le_bytes()) {
+            return Ok(None);
+        }
         // As in SZ3's filter: HDF5 writes one chunk at a time, and files should not depend on the
         // number of cores.
         c.openmp = false;

@@ -713,8 +713,8 @@ Reproduction, in h5py: a dataset of 300 x 300 `float`, noise added up along the 
 the file again, `d = f['a']; d[...]; f.copy('a', 'cp')`. Crashes 9 of 10 times, in or after `H5D__chunk_copy_cb`, and
 never if `*buf_size` is `cmpCap`. Copying by name after opening the file is safe.
 
-The same happens without SZ3 with gzip and fletcher32, of 300 x 300 zeros. That is a bug of HDF5, also if fletcher32
-follows SZ3, and the filter cannot prevent it.
+The same happens without SZ3 with gzip and fletcher32, of 300 x 300 zeros. That is a bug of HDF5, and the filter cannot
+prevent it if another one follows, such as fletcher32, gzip or shuffle. With lzf no crash was seen.
 
 Suggested fix: set `*buf_size` to `cmpCap`, and return the compressed size.
 
