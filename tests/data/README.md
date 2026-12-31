@@ -2,3 +2,6 @@ Test data from SZ3 (https://github.com/szcompressor/SZ3), under tests/data/SZ3-L
 
 - testfloat_8_8_128.dat: tools/sz3/testfloat_8_8_128.dat
 - streams/3.3.2/: tools/test/streams/3.3.2, written by SZ3 3.3.2
+
+`streams/3.3.2/regression_only.sz`: written by SZ3 3.3.2's `sz3` from the 49x40 floats that
+`regression_only_data_of_3_3_2` in `tests/hardening.rs` computes, with regression as the only predictor, ABS 0.01.

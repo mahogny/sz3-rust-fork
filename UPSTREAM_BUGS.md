@@ -519,3 +519,26 @@ version is the same, and only the number of values in a chunk is checked. No rel
 Reproduction: 8 x 2000 x 3 `float` compressed with 4 threads by an OpenMP build of tag `pysz-v1.1.0`.
 
 Suggested fix: compare the dimensions of a chunk with those of its share.
+
+### SZ3-B031: Data of SZ3 3.3.2 predicted by regression alone decompresses to wrong values
+- Type: logic
+- Effect: wrong-result
+- Trigger: option
+- Severity: medium
+- Security: no
+- Evidence: reproduced
+- Location: include/SZ3/decomposition/BlockwiseDecomposition.hpp, decompress
+- Upstream: found in 36430a96a491; latest checked: 36430a96a491 (2026-12-31); reported: no
+- Port: fixed
+
+Blocks one value thick are predicted by the first-order Lorenzo predictor instead. 3.3.2 did not pad the grid for it, so at
+the start of a row it used the end of the one before. 3.4.0 pads, for 3.3.2's data too, and finds zeros there.
+
+Reproduction: 97 x 200 `float`, `500 + 20 sin(.05 x) cos(.03 y)` with noise of 0.01, compressed by 3.3.2 with
+ALGO_LORENZO_REG, `Lorenzo = No`, `Lorenzo2ndOrder = No`, `Regression = Yes`, ABS 1e-2. 3.4.0 decompresses it with errors of
+0.11 in the last row, and no message.
+
+3.3.2 has a bug of its own here: most 3-D and 4-D data with such blocks was predicted from values that are not yet
+decompressed when needed, and cannot be read by any version. The port refuses it.
+
+Suggested fix: do not pad for data before 3.4.0, and refuse blocks that depend on later ones.

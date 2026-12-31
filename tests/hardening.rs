@@ -470,6 +470,8 @@ fn a_compressor_compresses_once_and_decompresses_often() {
         d.decompress(&conf, &z, &mut out).unwrap();
         assert!(data.iter().zip(&out).all(|(a, b)| (a - b).abs() <= 1e-3));
     }
+    // the loaded values would be saved with the new ones
+    assert!(d.compress(&conf, &mut data.clone(), &mut Vec::new(), 1 << 20).is_err());
 }
 
 #[test]
@@ -504,4 +506,18 @@ fn openmp_chunks_must_have_the_shape_of_their_share() {
     // too little data for the configuration
     let mut c = abs_conf(&[10, 10], A::INTERP);
     assert!(sz3::api::dispatch_compress(&mut c, &[0f32; 50], &mut Vec::new(), 1 << 20).is_err());
+}
+
+#[test]
+fn regression_only_data_of_3_3_2() {
+    let z = include_bytes!("data/streams/3.3.2/regression_only.sz");
+    let (conf, out) = decompress::<f32>(z).unwrap();
+    assert_eq!(conf.dims, [49, 40]);
+    // The last row is one block thick, and predicted from the ends of rows.
+    for (k, v) in out.iter().enumerate() {
+        let (i, j) = (k / 40, k % 40);
+        let noise = 0.01 * ((i * 7919 + j * 104729) % 101) as f64 / 101.0;
+        let x = 500.0 + 20.0 * (0.05 * i as f64).sin() * (0.03 * j as f64).cos() + noise;
+        assert!((x - *v as f64).abs() <= 0.0101, "{i} {j}: {x} {v}");
+    }
 }

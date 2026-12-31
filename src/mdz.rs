@@ -31,6 +31,8 @@ pub struct ExaaltCompressor<T: SzFloat> {
     level_offset: f32,
     level_num: i32,
     timestep_op: i32,
+    /// Whether the quantizer holds values of other data.
+    used: bool,
 }
 
 impl<T: SzFloat> ExaaltCompressor<T> {
@@ -43,6 +45,7 @@ impl<T: SzFloat> ExaaltCompressor<T> {
             level_offset: 0.0,
             level_num: 0,
             timestep_op,
+            used: false,
         }
     }
 
@@ -72,6 +75,11 @@ impl<T: SzFloat> ExaaltCompressor<T> {
     }
 
     pub fn compress(&mut self, conf: &Config, data: &mut [T], out: &mut Vec<u8>, cap: usize) -> Result<usize> {
+        if std::mem::replace(&mut self.used, true) {
+            return Err(Error::InvalidArgument(
+                "a compressor compresses once, and not after decompressing; make a new one".into(),
+            ));
+        }
         let num = conf.num;
         let mut quant = vec![0i32; num];
         let mut pred = vec![0i32; num];
@@ -134,6 +142,7 @@ impl<T: SzFloat> ExaaltCompressor<T> {
     }
 
     pub fn decompress(&mut self, conf: &Config, cmp: &[u8], out: &mut [T]) -> Result<()> {
+        self.used = true;
         let buf = self
             .lossless
             .decompress(cmp, conf.num.saturating_mul(16).saturating_add(1 << 20))?;

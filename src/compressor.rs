@@ -18,7 +18,7 @@ pub struct GenericCompressor<T, D, E, L> {
     pub decomposition: D,
     pub encoder: E,
     pub lossless: L,
-    /// Whether `encode_bins` ran, after which the parts hold the side information of that data.
+    /// Whether the parts hold the side information of other data, after compressing or decompressing.
     used: bool,
     _t: PhantomData<T>,
 }
@@ -34,8 +34,8 @@ impl<T: SzFloat, D: Decomposition<T>, E: Encoder, L: Lossless> GenericCompressor
         }
     }
 
-    /// The bytes handed to the lossless stage. A compressor compresses once; a second time is an
-    /// error.
+    /// The bytes handed to the lossless stage. A compressor compresses once, before it decompresses
+    /// anything; later is an error.
     pub fn encode(&mut self, conf: &Config, data: &mut [T]) -> Result<Vec<u8>> {
         self.check_unused()?;
         let bins = self.decomposition.compress(conf, data)?;
@@ -45,7 +45,7 @@ impl<T: SzFloat, D: Decomposition<T>, E: Encoder, L: Lossless> GenericCompressor
     fn check_unused(&self) -> Result<()> {
         if self.used {
             return Err(Error::InvalidArgument(
-                "a compressor compresses once; make a new one".into(),
+                "a compressor compresses once, and not after decompressing; make a new one".into(),
             ));
         }
         Ok(())
@@ -78,6 +78,7 @@ impl<T: SzFloat, D: Decomposition<T>, E: Encoder, L: Lossless> GenericCompressor
     }
 
     pub fn decompress(&mut self, conf: &Config, cmp: &[u8], out: &mut [T]) -> Result<()> {
+        self.used = true;
         // A valid stream holds at most every value plus bins and tables; refuse to allocate more.
         let max_len = conf.num.saturating_mul(16 + T::SIZE * 2).saturating_add(1 << 20);
         let buf = self.lossless.decompress(cmp, max_len)?;

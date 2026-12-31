@@ -3,9 +3,9 @@ use std::marker::PhantomData;
 use super::{Decomposition, dims_array};
 use crate::blockwise::{BlockCount, Padded};
 use crate::bytes::Reader;
-use crate::config::Config;
+use crate::config::{Config, version_int};
 use crate::encoder::BinStream;
-use crate::error::{Result, corrupt, zeros};
+use crate::error::{Error, Result, corrupt, zeros};
 use crate::predictor::{Kernel, LorenzoPredictor, Predictor, lorenzo_predict, regression_predict};
 use crate::quantizer::Quantizer;
 use crate::types::SzFloat;
@@ -114,10 +114,23 @@ impl<T: SzFloat, const N: usize, P: Predictor<T, N>, Q: Quantizer<T>> Decomposit
             return corrupt("blockwise: fewer bins than the grid consumes");
         }
         let dims = dims_array::<N>(conf)?;
-        let mut padded = Padded::<T, N>::new(None, dims, self.padding)?;
+        // SZ3 3.3.2 padded for the predictor alone. With regression that is not at all, and the
+        // fallback then used what lies before a row in memory: the end of another.
+        let dense = conf.sz3_data_ver < version_int("3.4.0") && self.predictor.padding() == 0;
+        let mut padded = if dense {
+            Padded::<T, N>::dense(dims)?
+        } else {
+            Padded::<T, N>::new(None, dims, self.padding)?
+        };
         let mut block = padded.block_iter(Self::block_size(conf)?);
         loop {
             let use_main = self.predictor.predecompress(&block)?;
+            if dense && !use_main && !block.neighbours_precede() {
+                return Err(Error::Unsupported(
+                    "this data was predicted from values that SZ3 3.3.2 did not decompress first; it cannot read it either"
+                        .into(),
+                ));
+            }
             let bins = stream.take(block.sizes().iter().product())?;
             let mut k = 0;
             let p: &dyn Predictor<T, N> = if use_main { &self.predictor } else { &self.fallback };

@@ -48,6 +48,16 @@ impl<T: SzFloat, const N: usize> Padded<T, N> {
         Ok(p)
     }
 
+    /// A zeroed grid whose rows follow one another without padding, after enough zeros that first-order
+    /// neighbours of the first element exist.
+    pub fn dense(dims: [usize; N]) -> Result<Self> {
+        let mut p = Padded::new(None, dims, 0)?;
+        p.base = p.strides.iter().sum();
+        let len = p.buf.len().checked_add(p.base).ok_or(Error::OutOfMemory(usize::MAX))?;
+        p.buf = zeros(len)?;
+        Ok(p)
+    }
+
     /// Copies the unpadded values out.
     pub fn copy_out(&self, out: &mut [T]) {
         let w = self.dims[N - 1];
@@ -129,6 +139,33 @@ impl<const N: usize> Block<N> {
             self.offset[i] += self.block_size;
         }
         self.offset[0] < self.dims[0]
+    }
+
+    /// Whether in a [`Padded::dense`] grid all first-order neighbours of this block's elements are
+    /// decoded before them. Those before the start of a row are elsewhere in the data, which may come
+    /// later; those before the start of the data are not in it.
+    pub fn neighbours_precede(&self) -> bool {
+        let mut ok = true;
+        self.for_each_while(|pos, _| {
+            let pos = pos - self.base;
+            for subset in 1..1usize << N {
+                let back: usize = (0..N).filter(|i| subset >> i & 1 == 1).map(|i| self.strides[i]).sum();
+                let Some(mut q) = pos.checked_sub(back) else {
+                    continue;
+                };
+                let mut earlier = std::cmp::Ordering::Equal;
+                for i in 0..N {
+                    let at = q / self.strides[i];
+                    q %= self.strides[i];
+                    let here = self.offset[i] / self.block_size;
+                    earlier = earlier.then((at / self.block_size).cmp(&here));
+                }
+                // within a block, positions are in decoding order
+                ok &= earlier != std::cmp::Ordering::Greater;
+            }
+            ok
+        });
+        ok
     }
 
     /// Size of the block in each dimension.
