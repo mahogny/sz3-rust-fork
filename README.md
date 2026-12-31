@@ -38,7 +38,7 @@ Known bugs of SZ3 are listed in [UPSTREAM_BUGS.md](UPSTREAM_BUGS.md), difference
 | `sz3` CLI (same arguments as the C++ tool), INI config files | done |
 | `ALGO_BIOMD` (molecular dynamics) | done |
 | OpenMP-chunked streams, read and write (multithreaded, `OMP_NUM_THREADS`) | done |
-| Reading 3.3.2 streams (`HuffmanEncoderV1`); of integers only lossless ones, as 3.3.2 coded them differently | done |
+| Reading 3.3.2 streams (`HuffmanEncoderV1`); of integers only lossless ones, as 3.3.2 coded them differently; with regression alone (not the default) not all shapes, see SZ3-B031 | done |
 | `mdz` tool, TimeSeries decomposition, Exaalt compressor, 1-D k-means | done |
 | C API ([capi](capi)), Python bindings ([python](python)), HDF5 filter ([h5z](h5z)) | done |
 

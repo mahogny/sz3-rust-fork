@@ -42,11 +42,21 @@ impl<T: SzFloat, P: Predictor<T, 1>, Q: Quantizer<T>> TimeSeriesDecomposition<T,
         }
         Ok((conf.dims[0], conf.dims[1], conf.block_size as usize))
     }
+
+    fn check_ts0(&self, points: usize) -> Result<()> {
+        if self.ts0.as_ref().is_some_and(|t| t.len() != points) {
+            return Err(Error::InvalidArgument(
+                "the reference frame does not have as many values as a frame of the data".into(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 impl<T: SzFloat, P: Predictor<T, 1>, Q: Quantizer<T>> Decomposition<T> for TimeSeriesDecomposition<T, P, Q> {
     fn compress(&mut self, conf: &Config, data: &mut [T]) -> Result<Vec<i32>> {
         let (steps, points, bs) = Self::shape(conf)?;
+        self.check_ts0(points)?;
         let mut bins = Vec::with_capacity(conf.num);
         let ts0_recon: Vec<T> = if let Some(ts0) = &self.ts0 {
             for j in 0..points {
@@ -95,6 +105,7 @@ impl<T: SzFloat, P: Predictor<T, 1>, Q: Quantizer<T>> Decomposition<T> for TimeS
 
     fn decompress(&mut self, conf: &Config, bins: &[i32], out: &mut [T]) -> Result<()> {
         let (steps, points, bs) = Self::shape(conf)?;
+        self.check_ts0(points)?;
         if bins.len() < conf.num {
             return corrupt("time series: fewer bins than the grid consumes");
         }

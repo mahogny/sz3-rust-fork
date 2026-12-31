@@ -775,6 +775,13 @@ impl<T: SzFloat> BioMdDecomposition<T> {
     }
 
     /// [`Decomposition::compress`], which here only reads its input.
+    fn check_shape(&self, conf: &Config) -> Result<()> {
+        if self.frames * self.atoms * 3 != conf.num {
+            return Err(Error::InvalidArgument("BioMD: made for data of another shape".into()));
+        }
+        Ok(())
+    }
+
     pub fn compress_ref(&mut self, data: &[T]) -> Result<Vec<i32>> {
         let fv = self.atoms * 3;
         self.find_fill_frames(data);
@@ -998,10 +1005,12 @@ fn choose_modes(frame: &Frame, layout: &Layout, groups: [&[u32]; NUM_GROUPS], mo
 
 impl<T: SzFloat> Decomposition<T> for BioMdDecomposition<T> {
     fn compress(&mut self, conf: &Config, data: &mut [T]) -> Result<Vec<i32>> {
+        self.check_shape(conf)?;
         self.compress_ref(&data[..conf.num])
     }
 
     fn decompress(&mut self, conf: &Config, bins: &[i32], out: &mut [T]) -> Result<()> {
+        self.check_shape(conf)?;
         let fv = self.atoms * 3;
         let mut streams = Vec::with_capacity(NUM_STREAMS);
         let mut k = 0usize;

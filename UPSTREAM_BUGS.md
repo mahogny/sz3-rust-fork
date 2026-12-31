@@ -540,11 +540,11 @@ Reproduction: 97 x 200 `float`, `500 + 20 sin(.05 x) cos(.03 y)` with noise of 0
 ALGO_LORENZO_REG, `Lorenzo = No`, `Lorenzo2ndOrder = No`, `Regression = Yes`, ABS 1e-2. 3.4.0 decompresses it with
 errors of 0.11 in the last row, and no message.
 
-3.3.2 has a bug of its own here: most 3-D and 4-D data with such blocks was predicted from values that are not yet
-decompressed when needed, and cannot be read by any version. Where the second of three dimensions leaves a block one
-value thick, it was predicted from the memory before the data. 3.3.2 can read that back only where the memory holds
-the same values as when compressing, and for 12 x 13 x 2000 `float` it does not. The stream does not tell, so the port
-refuses all data of both kinds, including some that 3.3.2 reads.
+3.3.2 has a bug of its own here. Most 3-D and 4-D data with such blocks was predicted from values that are not yet
+decompressed when needed, and cannot be read by any version. Where the last dimension leaves a block one value thick,
+or the second of three, values were predicted from the memory before the data. That can be read back only where the
+memory holds the same as when compressing: for 12 x 13 x 2000 `float` it does not, nor for 9 of 240 random 2-D
+shapes. The stream does not tell, so the port refuses all data of both kinds, including what 3.3.2 happens to read.
 
 Suggested fix: do not pad for data before 3.4.0, and refuse blocks that depend on later ones or on memory before the
 data.

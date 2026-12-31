@@ -259,9 +259,14 @@ impl HuffmanEncoder {
         first
     }
 
-    fn build_codes(&mut self) {
+    fn build_codes(&mut self) -> Result<()> {
         if self.syms.len() < 2 {
-            return;
+            return Ok(());
+        }
+        if !self.dense {
+            self.sparse_codes
+                .try_reserve(self.syms.len())
+                .map_err(|_| Error::OutOfMemory(self.syms.len()))?;
         }
         let mut first = self.canonical();
         for i in 0..self.syms.len() {
@@ -274,6 +279,7 @@ impl HuffmanEncoder {
                 self.sparse_codes.insert(self.syms[i] as u32, e);
             }
         }
+        Ok(())
     }
 
     fn load_table(&mut self, r: &mut Reader, max_bins: usize) -> Result<()> {
@@ -639,8 +645,7 @@ impl Encoder for HuffmanEncoder {
             }
         }
         self.build_lengths(&freq)?;
-        self.build_codes();
-        Ok(())
+        self.build_codes()
     }
 
     fn size_est(&self) -> usize {

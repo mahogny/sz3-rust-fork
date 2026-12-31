@@ -536,3 +536,16 @@ fn compressors_refuse_data_shorter_than_the_dimensions() {
     assert!(c.compress(&conf, &mut [0.0; 500], &mut Vec::new(), 1 << 20).is_err());
     assert!(c.decompress(&conf, &[], &mut [0.0; 500]).is_err());
 }
+
+#[test]
+fn decompositions_refuse_other_shapes_than_they_were_made_for() {
+    use sz3::decomposition::{BioMdDecomposition, Decomposition};
+    let of = |atoms| {
+        let mut c = sz3::Config::new(&[2, atoms, 3]).unwrap();
+        c.abs_error_bound = 1e-3;
+        c
+    };
+    let mut d = BioMdDecomposition::<f32>::new(&of(50)).unwrap();
+    assert!(d.compress(&of(40), &mut [0.0; 240]).is_err());
+    assert!(d.compress(&of(50), &mut [0.0; 300]).is_ok());
+}
