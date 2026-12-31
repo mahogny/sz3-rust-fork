@@ -82,9 +82,8 @@ struct Args {
     cmp_path: Option<OsString>,
     con_path: Option<OsString>,
     dec_path: Option<OsString>,
-    del_cmp_path: bool,
-    /// Set once the compressed file is being written.
-    wrote_cmp: std::cell::Cell<bool>,
+    /// `-i in -o out`: the compressed data is not kept.
+    in_memory: bool,
     eb_mode: Option<String>,
     eb: Option<f64>,
     abs: Option<f64>,
@@ -126,8 +125,7 @@ fn parse_args(argv: &[OsString]) -> Result<Args, String> {
         cmp_path: None,
         con_path: None,
         dec_path: None,
-        del_cmp_path: false,
-        wrote_cmp: Default::default(),
+        in_memory: false,
         eb_mode: None,
         eb: None,
         abs: None,
@@ -245,24 +243,18 @@ fn parse_args(argv: &[OsString]) -> Result<Args, String> {
     if a.cmp_path.is_some() && a.dec_path.is_some() {
         a.decompression = true;
     }
-    if let (Some(inp), None, Some(_)) = (&a.in_path, &a.cmp_path, &a.dec_path) {
+    if let (Some(_), None, Some(_)) = (&a.in_path, &a.cmp_path, &a.dec_path) {
         a.compression = true;
         a.decompression = true;
-        a.cmp_path = Some(with_suffix(inp, ".sz.tmp"));
-        a.del_cmp_path = true;
+        a.in_memory = true;
     }
     if a.in_path.is_none() || (a.eb_mode.is_none() && a.con_path.is_none()) {
         a.compression = false;
     }
-    if a.del_cmp_path {
-        if !a.compression {
-            return Err("compression needs an error bound (-M or -c)".into());
-        }
-        if a.dec_path == a.cmp_path {
-            return Err("the output (-o) has the name of the temporary file".into());
-        }
+    if a.in_memory && !a.compression {
+        return Err("compression needs an error bound (-M or -c)".into());
     }
-    if a.decompression && a.cmp_path.is_none() {
+    if a.decompression && a.cmp_path.is_none() && !a.in_memory {
         // -z without a name writes <input>.sz
         match &a.in_path {
             Some(inp) if a.compression => a.cmp_path = Some(with_suffix(inp, ".sz")),
@@ -312,7 +304,8 @@ fn fmt_text<T: SzData + std::fmt::Display>(x: &T) -> String {
     }
 }
 
-fn run_compress<T: SzData>(a: &Args, conf: &Config) -> Result<(), String> {
+/// Returns the compressed data if it was not written to a file.
+fn run_compress<T: SzData>(a: &Args, conf: &Config) -> Result<Option<Vec<u8>>, String> {
     let inp = Path::new(a.in_path.as_deref().unwrap());
     let data = read_values::<T>(inp)?;
     if data.len() != conf.num {
@@ -326,26 +319,38 @@ fn run_compress<T: SzData>(a: &Args, conf: &Config) -> Result<(), String> {
     let t = Instant::now();
     let bytes = compress(conf, &data).map_err(|e| e.to_string())?;
     let secs = t.elapsed().as_secs_f64();
+    let ratio = (conf.num * T::SIZE) as f64 / bytes.len() as f64;
+    let report = || {
+        outln!("compression ratio = {ratio:.2} ");
+        outln!("compression time = {secs:.6}");
+    };
+    if a.in_memory {
+        report();
+        return Ok(Some(bytes));
+    }
     let out = a
         .cmp_path
         .clone()
         .unwrap_or_else(|| with_suffix(inp.as_os_str(), ".sz"));
     let path = Path::new(&out);
     let out = path.display();
-    a.wrote_cmp.set(true);
     std::fs::write(path, &bytes).map_err(|e| format!("cannot write {out}: {e}"))?;
-    outln!(
-        "compression ratio = {:.2} ",
-        (conf.num * T::SIZE) as f64 / bytes.len() as f64
-    );
-    outln!("compression time = {secs:.6}");
+    report();
     outln!("compressed data file = {out}");
-    Ok(())
+    Ok(None)
 }
 
-fn run_decompress<T: SzData + std::fmt::Display>(a: &Args, conf: &mut Config) -> Result<(), String> {
-    let cmp_path = Path::new(a.cmp_path.as_deref().unwrap());
-    let cmp = std::fs::read(cmp_path).map_err(|e| format!("cannot read {}: {e}", cmp_path.display()))?;
+/// Decompresses `cmp`, or the compressed file.
+fn run_decompress<T: SzData + std::fmt::Display>(
+    a: &Args,
+    conf: &mut Config,
+    cmp: Option<Vec<u8>>,
+) -> Result<(), String> {
+    let cmp_path = Path::new(a.cmp_path.as_deref().unwrap_or_default());
+    let cmp = match cmp {
+        Some(cmp) => cmp,
+        None => std::fs::read(cmp_path).map_err(|e| format!("cannot read {}: {e}", cmp_path.display()))?,
+    };
     let t = Instant::now();
     let dec = decompress_with::<T>(conf, &cmp).map_err(|e| e.to_string())?;
     let secs = t.elapsed().as_secs_f64();
@@ -375,11 +380,7 @@ fn run_decompress<T: SzData + std::fmt::Display>(a: &Args, conf: &mut Config) ->
 
 fn run(argv: &[OsString]) -> Result<(), String> {
     let a = parse_args(argv)?;
-    let result = process(&a);
-    if a.del_cmp_path && a.wrote_cmp.get() {
-        let _ = std::fs::remove_file(a.cmp_path.as_deref().unwrap());
-    }
-    result
+    process(&a)
 }
 
 fn process(a: &Args) -> Result<(), String> {
@@ -423,15 +424,16 @@ fn process(a: &Args) -> Result<(), String> {
             _ => return Err("wrong error bound mode setting by using the option '-M'".into()),
         }
     }
+    let mut cmp = None;
     if a.compression {
         if a.dims.is_empty() {
             return Err("compression needs the dimensions (-1/-2/-3/-4)".into());
         }
         match a.dtype {
-            DType::F32 => run_compress::<f32>(a, &conf)?,
-            DType::F64 => run_compress::<f64>(a, &conf)?,
-            DType::I32 => run_compress::<i32>(a, &conf)?,
-            DType::I64 => run_compress::<i64>(a, &conf)?,
+            DType::F32 => cmp = run_compress::<f32>(a, &conf)?,
+            DType::F64 => cmp = run_compress::<f64>(a, &conf)?,
+            DType::I32 => cmp = run_compress::<i32>(a, &conf)?,
+            DType::I64 => cmp = run_compress::<i64>(a, &conf)?,
         }
     }
     if a.decompression {
@@ -439,10 +441,10 @@ fn process(a: &Args) -> Result<(), String> {
             return Err("the -a option (analysis) needs the original data path, specify it with -i <path>".into());
         }
         match a.dtype {
-            DType::F32 => run_decompress::<f32>(a, &mut conf)?,
-            DType::F64 => run_decompress::<f64>(a, &mut conf)?,
-            DType::I32 => run_decompress::<i32>(a, &mut conf)?,
-            DType::I64 => run_decompress::<i64>(a, &mut conf)?,
+            DType::F32 => run_decompress::<f32>(a, &mut conf, cmp)?,
+            DType::F64 => run_decompress::<f64>(a, &mut conf, cmp)?,
+            DType::I32 => run_decompress::<i32>(a, &mut conf, cmp)?,
+            DType::I64 => run_decompress::<i64>(a, &mut conf, cmp)?,
         }
     }
     if a.print_meta {

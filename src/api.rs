@@ -80,6 +80,14 @@ pub(crate) fn check_shape(conf: &Config) -> Result<()> {
     Ok(())
 }
 
+fn check_data(conf: &Config, len: usize) -> Result<()> {
+    check_shape(conf)?;
+    if len != conf.num {
+        return Err(Error::InvalidArgument("the data does not match the dimensions".into()));
+    }
+    Ok(())
+}
+
 fn to_bytes<F: Pod>(data: &[F]) -> Result<Vec<u8>> {
     let mut v = with_room(data.len() * F::SIZE)?;
     v.put_slice(data);
@@ -257,10 +265,7 @@ pub fn compress_omp<F: SzFloat>(
     cap: usize,
     threads: usize,
 ) -> Result<usize> {
-    check_shape(conf)?;
-    if data.len() != conf.num {
-        return Err(Error::InvalidArgument("the data does not match the dimensions".into()));
-    }
+    check_data(conf, data.len())?;
     let (split, outer, ext, inner) = omp_split(conf);
     // {1, 1, 3} drops to its xyz axis alone, which BioMD needs whole.
     let nt = if conf.cmpr_algo == A::BIOMD && conf.n == 1 {
@@ -347,6 +352,7 @@ pub fn compress_omp<F: SzFloat>(
 /// `SZ_compress_dispatcher`: picks the algorithm, falls back to lossless when the bound is not
 /// positive and finite, the output does not fit, or lossless compresses better.
 pub fn dispatch_compress<F: SzFloat>(conf: &mut Config, data: &[F], out: &mut Vec<u8>, cap: usize) -> Result<usize> {
+    check_data(conf, data.len())?;
     if conf.cmpr_algo == A::BIOMDXTC {
         return Err(Error::InvalidArgument(
             "ALGO_BIOMDXTC was removed in 3.4.0; use ALGO_BIOMD".into(),
@@ -518,6 +524,7 @@ fn decompress_impl<F: SzFloat>(conf: &Config, payload: &[u8], out: &mut [F]) -> 
 
 /// `SZ_decompress_dispatcher`.
 pub fn dispatch_decompress<F: SzFloat>(conf: &Config, cmp: &[u8], out: &mut [F]) -> Result<()> {
+    check_data(conf, out.len())?;
     let n = conf.n as usize;
     // Data version 3.3.2: its Huffman streams are HuffmanEncoderV1's.
     if conf.sz3_data_ver < version_int("3.4.0") {
@@ -607,7 +614,12 @@ fn decompress_omp<F: SzFloat>(conf: &Config, cmp: &[u8], out: &mut [F]) -> Resul
     let mut jobs = with_room(nt)?;
     for (t, c) in confs.iter().enumerate() {
         let (lo, hi) = bounds(t);
-        if c.num != outer * (hi - lo) * inner {
+        // The shape too: before 3.4.0 was released, BioMD data was split along the frames.
+        let mut dims = conf.dims.clone();
+        dims[split] = hi - lo;
+        let mut share = Config::default();
+        share.set_dims(&dims)?;
+        if c.num != share.num || c.dims != share.dims {
             return Err(Error::Corrupt(
                 "a chunk of the OpenMP stream does not match its share of the data".into(),
             ));

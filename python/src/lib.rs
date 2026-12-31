@@ -53,10 +53,17 @@ impl SzConfig {
 
     #[pyo3(signature = (*args))]
     fn __init__(slf: &Bound<'_, Self>, args: &Bound<'_, PyTuple>) -> PyResult<()> {
-        if args.is_empty() {
-            return Ok(());
+        slf.try_borrow_mut()?.conf = Config::new(&[1]).map_err(err)?;
+        if !args.is_empty() {
+            // by name, for subclasses that override it
+            slf.call_method1("setDims", args.clone())?;
         }
-        Self::set_dims(slf, args)
+        Ok(())
+    }
+
+    /// Not supported, as in pysz; the default would lose the settings.
+    fn __reduce_ex__(&self, _protocol: i32) -> PyResult<()> {
+        Err(PyTypeError::new_err("szConfig cannot be pickled or copied"))
     }
 
     /// Set dimensions: a tuple/list or individual integers.
@@ -206,6 +213,10 @@ fn compress<'py>(
     let nbytes: usize = data.getattr("nbytes")?.extract()?;
     if shape.is_empty() || shape.contains(&0) {
         return Err(PyValueError::new_err("data must have at least one element"));
+    }
+    if !config.is_exact_instance_of::<SzConfig>() {
+        // subclasses may override it
+        config.call_method1("setDims", PyTuple::new(py, &shape)?)?;
     }
     // One borrow, so another thread using the same config cannot come between.
     let conf = {

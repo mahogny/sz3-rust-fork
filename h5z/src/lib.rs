@@ -492,15 +492,10 @@ fn process<T: SzData>(conf: &mut Config, input: &[u8], decompress: bool) -> FRes
     }
 }
 
-/// Takes the chunk's type from the dataset, and requires as many values as its chunks hold, when
-/// cd_values give these. Streams that SZ3's library or tools wrote carry no type.
+/// Takes the chunk's type from the dataset, and requires as many values as its chunks hold:
+/// a chunk of another size would make HDF5 read past it. Streams that SZ3's library or tools wrote carry no type.
 fn match_dataset(cd: &[c_uint], chunk: &mut Config) -> FResult<()> {
-    let Ok(dataset) = conf_from_cd(cd) else {
-        return Ok(());
-    };
-    if dataset.num == 0 {
-        return Ok(());
-    }
+    let dataset = conf_from_cd(cd)?;
     if dataset.num != chunk.num {
         return fail(
             Kind::PlineCallback,
@@ -683,6 +678,15 @@ mod tests {
             input.len()
         );
         assert!(filter_impl(H5Z_FLAG_REVERSE, &cd(&[20, 31], 0), &z).is_err());
+        // damaged cd_values: the version, the number of dimensions, the element count
+        for (word, bit) in [(0, 0), (0, 24), (1, 8), (2, 11)] {
+            let mut bad = good.clone();
+            bad[word] ^= 1 << bit;
+            assert!(
+                filter_impl(H5Z_FLAG_REVERSE, &bad, &z).is_err(),
+                "word {word}, bit {bit}"
+            );
+        }
         // damaged, however short
         for n in [0, 15, 40, 159, 600] {
             assert!(filter_impl(H5Z_FLAG_REVERSE, &good, &input[..n]).is_err());

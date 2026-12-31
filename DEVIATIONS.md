@@ -2,7 +2,7 @@
 
 - Format: 1
 - Upstream: SZ3 3.4.0, commit 36430a96a491484f1774ec3e256d9573cc35e410
-- Audited: 2026-12-31, 3 rounds
+- Audited: 2026-12-31, 4 rounds
 - Not covered: none known
 
 Streams are byte-identical for the same input, settings and zstd version (1.5.7), except as listed here and for
@@ -42,6 +42,10 @@ Only the choice of levels is affected, and with it the ratio, by less than 1% in
 - Upstream: returns them to HDF5; see SZ3-B003 and SZ3-B024
 - Here: an error, except for the raw chunks SZ3 3.3.2 stored, whose size another filter may have changed
 
+HDF5 does not tell a filter the size of its chunks, so the check relies on the filter's settings in the file, `cd_values`.
+Unreadable ones are an error. A file whose settings were altered to a readable but wrong type, or to those of a dataset
+with raw chunks, can still make HDF5 read past a chunk. HDF5 itself would have to check that.
+
 ### SZ3-D006: zstd is zstd-pure-rs
 - Reason: portability
 - Output: none
@@ -73,3 +77,11 @@ See SZ3-B015.
 - Output: none
 - Upstream: printed only when HDF5, from 1.14.5, has paused its error stack
 - Here: printed to standard error, as well as put on the error stack
+
+### SZ3-D010: sz3 writes no temporary file
+- Reason: safety
+- Output: none
+- Upstream: `sz3 -i in -o out` writes the compressed data to `in.sz.tmp`, and removes it at the end
+- Here: keeps it in memory, and does not print that name
+
+See SZ3-B028.

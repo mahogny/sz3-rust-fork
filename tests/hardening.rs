@@ -471,3 +471,37 @@ fn a_compressor_compresses_once_and_decompresses_often() {
         assert!(data.iter().zip(&out).all(|(a, b)| (a - b).abs() <= 1e-3));
     }
 }
+
+#[test]
+fn openmp_chunks_must_have_the_shape_of_their_share() {
+    let dims = [8, 20, 3];
+    let data: Vec<f32> = (0..480).map(|i| (i as f32 * 0.1).sin()).collect();
+    // two chunks split along the frames, as development versions before 3.4.0 wrote
+    let part = |d: &[f32]| {
+        let mut c = abs_conf(&[4, 20, 3], A::BIOMD);
+        let mut z = Vec::new();
+        sz3::api::dispatch_compress(&mut c, d, &mut z, 1 << 20).unwrap();
+        (c, z)
+    };
+    let parts = [part(&data[..240]), part(&data[240..])];
+    let mut payload = 2i32.to_le_bytes().to_vec();
+    for (c, _) in &parts {
+        c.save(&mut payload).unwrap();
+    }
+    parts
+        .iter()
+        .for_each(|(_, z)| payload.extend((z.len() as u64).to_le_bytes()));
+    parts.iter().for_each(|(_, z)| payload.extend(z));
+    let mut conf = abs_conf(&dims, A::BIOMD);
+    conf.openmp = true;
+    let good = compress(&conf, &data).unwrap();
+    let mut bad = good[..8].to_vec();
+    bad.extend((payload.len() as u64).to_le_bytes());
+    bad.extend(&payload);
+    conf.save(&mut bad).unwrap();
+    assert!(decompress::<f32>(&good).is_ok());
+    assert!(matches!(decompress::<f32>(&bad), Err(sz3::Error::Corrupt(_))));
+    // too little data for the configuration
+    let mut c = abs_conf(&[10, 10], A::INTERP);
+    assert!(sz3::api::dispatch_compress(&mut c, &[0f32; 50], &mut Vec::new(), 1 << 20).is_err());
+}

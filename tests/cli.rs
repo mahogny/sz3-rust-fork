@@ -161,7 +161,6 @@ fn decompression_without_a_compressed_file() {
     // -z without a name writes <input>.sz, which -x then reads
     ok(&["-f", "-1", "8192", "-i", i, "-z", "-x", "-M", "ABS", "1e-3"]);
     assert_eq!(std::fs::metadata(dir.join("in.dat.sz.out")).unwrap().len(), 32768);
-    // the temporary file goes also when writing the output fails
     let bad = dir.join("missing/out");
     let out = sz3(&[
         "-f",
@@ -176,7 +175,6 @@ fn decompression_without_a_compressed_file() {
         "1e-3",
     ]);
     assert_eq!(out.status.code(), Some(1));
-    assert!(!dir.join("in.dat.sz.tmp").exists());
 }
 
 #[test]
@@ -200,25 +198,23 @@ fn printing_the_configuration_keeps_the_requested_bound() {
 }
 
 #[test]
-fn the_temporary_file_is_removed_only_by_the_run_that_wrote_it() {
+fn compressing_and_decompressing_at_once_leaves_other_files_alone() {
     let dir = work_dir("cli_tmp");
     let input = dir.join("in.dat");
     std::fs::copy(INPUT, &input).unwrap();
     let (i, tmp, out) = (input.to_str().unwrap(), dir.join("in.dat.sz.tmp"), dir.join("out"));
     let o = out.to_str().unwrap();
+    // where SZ3 keeps the compressed data meanwhile
     std::fs::write(&tmp, b"mine").unwrap();
-    // wrong dimensions; no error bound; the output is the temporary file
     let bound = ["-M", "ABS", "1e-3"];
-    for args in [
-        [&["-f", "-1", "8191", "-i", i, "-o", o][..], &bound].concat(),
-        vec!["-f", "-1", "8192", "-i", i, "-o", o],
-        [&["-f", "-1", "8192", "-i", i, "-o", tmp.to_str().unwrap()][..], &bound].concat(),
-    ] {
-        assert_eq!(sz3(&args).status.code(), Some(1));
-        assert_eq!(std::fs::read(&tmp).unwrap(), b"mine");
-    }
-    std::fs::remove_file(&tmp).unwrap();
+    ok(&[&["-f", "-1", "8192", "-i", i, "-o", o][..], &bound].concat());
+    // no error bound
+    assert_eq!(sz3(&["-f", "-1", "8192", "-i", i, "-o", o]).status.code(), Some(1));
+    assert_eq!(std::fs::read(&tmp).unwrap(), b"mine");
+    ok(&[&["-f", "-1", "8192", "-i", i, "-o", tmp.to_str().unwrap()][..], &bound].concat());
+    assert_eq!(std::fs::read(&tmp).unwrap(), std::fs::read(&out).unwrap());
     // nobody reads the output: the files are still written, and the run fails
+    std::fs::remove_file(&out).unwrap();
     let (reader, writer) = std::io::pipe().unwrap();
     drop(reader);
     let status = std::process::Command::new(env!("CARGO_BIN_EXE_sz3"))
@@ -229,5 +225,4 @@ fn the_temporary_file_is_removed_only_by_the_run_that_wrote_it() {
         .unwrap();
     assert_eq!(status.code(), Some(1));
     assert_eq!(std::fs::metadata(&out).unwrap().len(), 32768);
-    assert!(!tmp.exists());
 }

@@ -72,3 +72,35 @@ def test_subclass_with_its_own_init():
     assert Mine(1, shape=(3, 4)).dims == (3, 4)
     with pytest.raises(TypeError):
         szConfig(shape=(3, 4))
+
+
+def test_init_and_overrides_as_in_pysz():
+    import copy
+    import pickle
+
+    conf = szConfig(3)
+    conf.absErrorBound = 0.25
+    default = szConfig().absErrorBound
+    conf.__init__(5)
+    assert conf.dims == (5,) and conf.absErrorBound == default
+
+    class Mine(szConfig):
+        seen = None
+
+        def setDims(self, *args):
+            self.seen = args
+            super().setDims(*args)
+
+        def __getnewargs__(self):
+            return ()
+
+    assert Mine(3, 4).seen == (3, 4)
+    mine = Mine()
+    pysz.sz.compress(np.zeros((6, 7), np.float32), mine)
+    assert mine.seen == (6, 7)
+    for c in (conf, Mine(3)):
+        with pytest.raises(TypeError):
+            copy.copy(c)
+        for protocol in range(pickle.HIGHEST_PROTOCOL + 1):
+            with pytest.raises(TypeError):
+                pickle.dumps(c, protocol)

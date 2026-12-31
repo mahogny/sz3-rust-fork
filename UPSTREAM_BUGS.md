@@ -2,7 +2,7 @@
 
 - Format: 1
 - Upstream: SZ3 3.4.0, commit 36430a96a491484f1774ec3e256d9573cc35e410
-- Audited: 2026-12-31, 3 rounds
+- Audited: 2026-12-31, 4 rounds
 - Not covered: the ParaView reader, which is not ported, big-endian and 32-bit targets
 
 ### SZ3-B001: ALGO_LORENZO_REG writes streams that cannot be decompressed
@@ -230,19 +230,22 @@ Reproduction: 1000 `int64_t` values `(i % 8) * 2^45 + (i % 7 == 0)`, ABS 2^47, A
 Suggested fix: use the largest `double` below `floor(bound) + 0.5` where the sum reaches it.
 
 ### SZ3-B014: The stride of interpolation levels above 32 is computed in 32 bits
-- Type: portability (CWE-758)
-- Effect: unknown
+- Type: integer (CWE-787)
+- Effect: memory-write
 - Trigger: rare-valid-input
-- Severity: unknown
+- Severity: high
 - Security: no
-- Evidence: read
+- Evidence: sanitizer
 - Location: include/SZ3/decomposition/InterpolationDecomposition.hpp:73 and :136
 - Upstream: found in 36430a96a491; latest checked: 36430a96a491 (2026-12-31); reported: no
 - Port: fixed
 
 `size_t stride = 1U << (level - 1)` shifts an `unsigned int`, which is undefined from level 33. That takes a dimension above
-2^32 and an `interpAnchorStride` of 0. On ARM, level 33 gives a stride of 1 instead of 2^32, so points are visited again.
-UBSan reports the expression on its own; data of that size was not tried.
+2^32 and an `interpAnchorStride` of 0. The processor drops the high bits of the count, so level 33 gives a stride of 1
+instead of 2^32, points are visited again, and more bins are written than the buffer holds.
+
+Data of that size was not tried. With the shift reduced to 12 levels to imitate it, 5000 values give a heap-buffer-overflow,
+a write, at line 158.
 
 Suggested fix: `size_t(1) << (level - 1)`.
 
@@ -340,7 +343,8 @@ For types that are neither integer nor floating point, such as h5py's `bool`, th
 Reproduction: a file made by hand after the 3.3.2 source: `bool`, chunks of 1000. "chunk is not in a data format this
 SZ3 reads". Files written by the 3.3.2 filter itself behave the same.
 
-Suggested fix: pass chunks without SZ3's magic number through when `cd_values` hold an element count of 0.
+Suggested fix: pass chunks without SZ3's magic number through when `cd_values` are in 3.3.2's layout and hold fewer than
+20 elements.
 
 ### SZ3-B021: mdz overflows an int when counting levels of data with outliers
 - Type: portability (CWE-190)
@@ -429,7 +433,7 @@ of floats, without an error.
 
 Suggested fix: take the type from `cd_values`.
 
-### SZ3-B026: mdz aborts on trajectories of 2 to 4 atoms
+### SZ3-B026: mdz aborts on few atoms or small batches
 - Type: error-handling (CWE-248)
 - Effect: crash
 - Trigger: rare-valid-input
@@ -443,7 +447,8 @@ Suggested fix: take the type from `cd_values`.
 The output may take twice the size of the data. A sample of 10 frames of so few atoms needs more for its code tables,
 and the `std::length_error` is not caught.
 
-Reproduction: a random walk of 10000 frames of 3 atoms: `mdz walk.f32 -3 10000 3 3 -r 1e-3`.
+Reproduction: a random walk of 10000 frames of 3 atoms: `mdz walk.f32 -3 10000 3 3 -r 1e-3`; or 2 frames of 24 atoms with
+`-r 1e-6 1 4`.
 
 Suggested fix: add a constant to the size.
 
@@ -496,3 +501,21 @@ Reproduction: regression as the only predictor, 5 x 10 `double`, block size 1, n
 read of 8 bytes. `mdz` does not use such a configuration.
 
 Suggested fix: pad for both, as `BlockwiseDecomposition` does.
+
+### SZ3-B030: OpenMP streams of development versions decompress to scrambled BioMD data
+- Type: validation
+- Effect: wrong-result
+- Trigger: rare-valid-input
+- Severity: medium
+- Security: no
+- Evidence: reproduced
+- Location: include/SZ3/api/impl/SZImplOMP.hpp:224, SZ_decompress_OMP
+- Upstream: found in 36430a96a491; latest checked: 36430a96a491 (2026-12-31); reported: no
+- Port: fixed
+
+Until pull request 182, before 3.4.0 was released, 3-D data was split along the frames, now along the atoms. The data
+version is the same, and only the number of values in a chunk is checked. No release writes such streams.
+
+Reproduction: 8 x 2000 x 3 `float` compressed with 4 threads by an OpenMP build of tag `pysz-v1.1.0`.
+
+Suggested fix: compare the dimensions of a chunk with those of its share.
