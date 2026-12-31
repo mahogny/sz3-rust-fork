@@ -2,7 +2,7 @@
 
 use crate::config::{Config, eb, fmt_g_prec};
 use crate::error::{Error, Result};
-use crate::types::SzFloat;
+use crate::types::{SzData, SzFloat};
 
 /// max - min, computed in `T` as SZ3 does: a NaN never displaces an extreme, and a NaN first
 /// value poisons both.
@@ -138,30 +138,32 @@ impl Quality {
 ///
 /// # Panics
 /// If `ori` is empty or `dec` is shorter.
-pub fn verify(ori: &[f64], dec: &[f64]) -> Quality {
+pub fn verify<T: SzData>(ori: &[T], dec: &[T]) -> Quality {
+    // Not collected, which would take twice the memory of `f32` data or more.
+    let pairs = || ori.iter().zip(&dec[..ori.len()]).map(|(a, b)| (a.to_f64(), b.to_f64()));
     let n = ori.len() as f64;
-    let (mut hi, mut lo) = (ori[0], ori[0]);
-    let mut max_diff = (dec[0] - ori[0]).abs();
+    let (mut hi, mut lo) = (ori[0].to_f64(), ori[0].to_f64());
+    let mut max_diff = (dec[0].to_f64() - ori[0].to_f64()).abs();
     let mut maxpw = 0f64;
     let (mut sum1, mut sum2, mut l2sum) = (0f64, 0f64, 0f64);
-    for i in 0..ori.len() {
-        sum1 += ori[i];
-        sum2 += dec[i];
-        l2sum += dec[i] * dec[i];
+    for (a, b) in pairs() {
+        sum1 += a;
+        sum2 += b;
+        l2sum += b * b;
     }
     let (mean1, mean2) = (sum1 / n, sum2 / n);
     let (mut sum3, mut sum4, mut sum, mut prod) = (0f64, 0f64, 0f64, 0f64);
-    for i in 0..ori.len() {
-        hi = max(hi, ori[i]);
-        lo = min(lo, ori[i]);
-        let err = (dec[i] - ori[i]).abs();
-        if ori[i] != 0.0 {
-            maxpw = max(maxpw, err / ori[i].abs());
+    for (a, b) in pairs() {
+        hi = max(hi, a);
+        lo = min(lo, a);
+        let err = (b - a).abs();
+        if a != 0.0 {
+            maxpw = max(maxpw, err / a.abs());
         }
         max_diff = max(max_diff, err);
-        prod += (ori[i] - mean1) * (dec[i] - mean2);
-        sum3 += (ori[i] - mean1) * (ori[i] - mean1);
-        sum4 += (dec[i] - mean2) * (dec[i] - mean2);
+        prod += (a - mean1) * (b - mean2);
+        sum3 += (a - mean1) * (a - mean1);
+        sum4 += (b - mean2) * (b - mean2);
         sum += err * err;
     }
     let ac_eff = (prod / n) / (sum3 / n).sqrt() / (sum4 / n).sqrt();

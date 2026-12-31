@@ -226,3 +226,23 @@ fn compressing_and_decompressing_at_once_leaves_other_files_alone() {
     assert_eq!(status.code(), Some(1));
     assert_eq!(std::fs::metadata(&out).unwrap().len(), 32768);
 }
+
+#[test]
+fn statistics_are_right_when_the_output_replaces_the_input() {
+    let dir = std::env::temp_dir().join(format!("sz3-same-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("a");
+    let data: Vec<u8> = (0..20000).flat_map(|i| (i as f32 * 0.37).to_le_bytes()).collect();
+    std::fs::write(&file, data).unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_sz3"))
+        .args(["-f", "-1", "20000", "-M", "ABS", "0.5", "-a", "-i"])
+        .arg(&file)
+        .arg("-o")
+        .arg(&file)
+        .output()
+        .unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(out.status.success(), "{text}");
+    assert!(!text.contains("PSNR = inf"), "{text}");
+}

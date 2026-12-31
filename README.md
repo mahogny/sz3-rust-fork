@@ -96,6 +96,8 @@ layout, BioMD trajectories) through both the C++ and the Rust
 other's stream to the same values. `scripts/realdata.py` does the same on SDRBench fields
 (Hurricane, NYX, CESM, SCALE) and reports ratio and speed.
 
+On ARM, 6 of the 692 streams differ if C++ SZ3 is built as it is, because of SZ3-B011; both tools decode them alike.
+
 Byte-identical output needs both builds on the same zstd version: build C++ SZ3 with
 `-DSZ3_USE_BUNDLED_ZSTD=OFF` against zstd 1.5.7, whose output zstd-pure-rs reproduces. With
 different zstd versions the streams still cross-decode.

@@ -626,3 +626,15 @@ fn overflowing_lorenzo_predictions_of_fused_builds() {
         }
     }
 }
+
+#[test]
+fn small_streams_claiming_many_values_fail_early_when_fused() {
+    let z = include_bytes!("data/streams/3.3.2/fused_interp.sz");
+    let payload = u64::from_le_bytes(z[8..16].try_into().unwrap()) as usize;
+    let mut conf = sz3::api::stream_config(z).unwrap();
+    conf.set_dims(&[1 << 36]).unwrap();
+    let mut claim = z[..16 + payload].to_vec();
+    conf.save(&mut claim).unwrap();
+    conf.fused = true;
+    assert!(sz3::decompress_with::<f32>(&mut conf, &claim).is_err());
+}

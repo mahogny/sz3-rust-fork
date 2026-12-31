@@ -59,7 +59,7 @@ pub trait SzFloat:
 
 /// A float whose predictions are computed with fused multiply-adds, as in SZ3 3.3.2 when built for ARM
 /// or with `-march=native`. See [`crate::Config::fused`].
-#[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd, bytemuck::Zeroable)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd, bytemuck::Zeroable, bytemuck::TransparentWrapper)]
 #[repr(transparent)]
 pub struct Fused<T>(pub T);
 

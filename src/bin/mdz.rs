@@ -96,9 +96,7 @@ fn run(argv: &[OsString]) -> Result<(), String> {
         report.compress_time,
         report.decompress_time
     );
-    let o: Vec<f64> = input.iter().map(|&x| x as f64).collect();
-    let d: Vec<f64> = dec.iter().map(|&x| x as f64).collect();
-    out!("{}", stats::verify(&o, &d).report());
+    out!("{}", stats::verify(&input, &dec).report());
     Ok(())
 }
 

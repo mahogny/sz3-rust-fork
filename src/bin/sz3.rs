@@ -360,15 +360,17 @@ fn run_decompress<T: SzData + std::fmt::Display>(
         .clone()
         .unwrap_or_else(|| with_suffix(cmp_path.as_os_str(), ".out"));
     let out = Path::new(&out);
+    // Before writing, as the output may replace the original.
+    let ori = a
+        .print_cmp_results
+        .then(|| read_values::<T>(Path::new(a.in_path.as_deref().unwrap())));
     write_values(out, &dec, a.binary_output)?;
-    if a.print_cmp_results {
-        let ori = read_values::<T>(Path::new(a.in_path.as_deref().unwrap()))?;
+    if let Some(ori) = ori {
+        let ori = ori?;
         if ori.len() != dec.len() {
             return Err("the original data has a different number of values".into());
         }
-        let o: Vec<f64> = ori.iter().map(|x| x.to_f64()).collect();
-        let d: Vec<f64> = dec.iter().map(|x| x.to_f64()).collect();
-        out!("{}", stats::verify(&o, &d).report());
+        out!("{}", stats::verify(&ori, &dec).report());
     }
     outln!(
         "compression ratio = {:.6}",

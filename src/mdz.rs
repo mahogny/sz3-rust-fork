@@ -153,6 +153,9 @@ impl<T: SzFloat> ExaaltCompressor<T> {
 
     pub fn decompress(&mut self, conf: &Config, cmp: &[u8], out: &mut [T]) -> Result<()> {
         check_len(conf, out.len())?;
+        if conf.num == 0 {
+            return Err(Error::InvalidArgument("no data".into()));
+        }
         self.used = true;
         let buf = self
             .lossless

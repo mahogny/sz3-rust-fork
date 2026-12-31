@@ -18,6 +18,7 @@ use crate::error::{Error, Result, corrupt, with_room, zeros};
 use crate::lossless::{Lossless, Zstd};
 use crate::stats::cal_abs_error_bound;
 use crate::types::{Fused, SzData, SzFloat};
+use bytemuck::TransparentWrapper;
 
 macro_rules! with_n {
     ($n:expr, $N:ident => $body:expr) => {
@@ -486,7 +487,7 @@ fn decompress_payload<T: SzData>(conf: &mut Config, payload: &[u8]) -> Result<Ve
         return if T::FLOAT_SIZE == 4 {
             let mut v = zeros::<f32>(conf.num)?;
             if fused(conf) {
-                decompress_as(conf, payload, &mut v, |x: Fused<f32>| x.0)?;
+                decompress_impl(conf, payload, Fused::<f32>::wrap_slice_mut(&mut v))?;
             } else {
                 decompress_impl(conf, payload, &mut v)?;
             }
@@ -494,7 +495,7 @@ fn decompress_payload<T: SzData>(conf: &mut Config, payload: &[u8]) -> Result<Ve
         } else {
             let mut v = zeros::<f64>(conf.num)?;
             if fused(conf) {
-                decompress_as(conf, payload, &mut v, |x: Fused<f64>| x.0)?;
+                decompress_impl(conf, payload, Fused::<f64>::wrap_slice_mut(&mut v))?;
             } else {
                 decompress_impl(conf, payload, &mut v)?;
             }
@@ -531,16 +532,6 @@ fn fused(conf: &Config) -> bool {
     conf.sz3_data_ver < version_int("3.4.0") && (conf.fused || std::env::var_os("SZ3_FUSED").is_some_and(|v| v == "1"))
 }
 
-/// [`decompress_impl`] into other floats, one for one.
-fn decompress_as<F: SzFloat, T>(conf: &Config, payload: &[u8], out: &mut [T], from: impl Fn(F) -> T) -> Result<()> {
-    let mut v = zeros::<F>(conf.num)?;
-    decompress_impl(conf, payload, &mut v)?;
-    for (o, x) in out.iter_mut().zip(v) {
-        *o = from(x);
-    }
-    Ok(())
-}
-
 fn decompress_impl<F: SzFloat>(conf: &Config, payload: &[u8], out: &mut [F]) -> Result<()> {
     if conf.openmp {
         decompress_omp(conf, payload, out)
@@ -549,7 +540,7 @@ fn decompress_impl<F: SzFloat>(conf: &Config, payload: &[u8], out: &mut [F]) -> 
     }
 }
 
-/// `SZ_decompress_dispatcher`.
+/// `SZ_decompress_dispatcher`. [`Config::fused`] does not apply: pass values of [`Fused`] for that.
 pub fn dispatch_decompress<F: SzFloat>(conf: &Config, cmp: &[u8], out: &mut [F]) -> Result<()> {
     check_data(conf, out.len())?;
     let n = conf.n as usize;

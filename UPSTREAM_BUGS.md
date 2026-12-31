@@ -675,3 +675,19 @@ by a build with `-ffp-contract=off`: 20112 of the 25000 missing values are wrong
 
 Suggested fix: use `nofma` there too, and when decompressing repeat the prediction with `std::fma` where it is not
 finite. Other builds code such a value as unpredictable, so this suits the data of all.
+### SZ3-B038: sz3 -a reports a perfect result if the output replaces the input
+- Type: logic
+- Effect: false-success
+- Trigger: option
+- Severity: medium
+- Security: no
+- Evidence: reproduced
+- Location: tools/sz3/sz3.cpp, decompress
+- Upstream: found in 36430a96a491; latest checked: 36430a96a491 (2026-12-31); reported: no
+- Port: fixed
+
+The original is read for the comparison after the output is written. With `-i a -o a -a`, or a link to the same file,
+the output is compared with itself. `sz3 -f -1 2000000 -i a -o a -M ABS 0.5 -a` prints `Max absolute error = 0` and
+`PSNR = inf`; the error is 0.5.
+
+Suggested fix: read the original first.
