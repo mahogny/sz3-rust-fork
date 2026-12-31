@@ -1,5 +1,5 @@
 use super::{Kernel, Predictor};
-use crate::blockwise::Block;
+use crate::blockwise::{Block, BlockCount};
 use crate::bytes::Reader;
 use crate::error::Result;
 use crate::types::SzFloat;
@@ -58,7 +58,7 @@ impl<T: SzFloat, const N: usize, const L: usize> Predictor<T, N> for LorenzoPred
     fn save(&mut self, _: &mut Vec<u8>) -> Result<()> {
         Ok(())
     }
-    fn load(&mut self, _: &mut Reader, _: usize) -> Result<()> {
+    fn load(&mut self, _: &mut Reader, _: BlockCount) -> Result<()> {
         Ok(())
     }
     fn padding(&self) -> usize {

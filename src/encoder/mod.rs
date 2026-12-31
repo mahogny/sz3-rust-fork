@@ -22,8 +22,9 @@ pub trait Encoder {
     fn save(&self, out: &mut Vec<u8>);
     /// Appends the encoded bins; they must be the ones `preprocess_encode` saw.
     fn encode(&self, bins: &[i32], out: &mut Vec<u8>) -> Result<()>;
-    /// Reads the code table.
-    fn load(&mut self, r: &mut Reader) -> Result<()>;
+    /// Reads the code table; one for more symbols than `max_bins`, the most bins that can follow, is
+    /// damaged.
+    fn load(&mut self, r: &mut Reader, max_bins: usize) -> Result<()>;
     /// Reads `n` bins.
     fn decode(&self, r: &mut Reader, n: usize) -> Result<Vec<i32>>;
     /// Reads `n` bins as a stream decoded on demand; by default all at once.

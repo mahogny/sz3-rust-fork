@@ -492,27 +492,36 @@ fn process<T: SzData>(conf: &mut Config, input: &[u8], decompress: bool) -> FRes
     }
 }
 
-/// Bytes per value of a cd_values data type.
-fn type_size(data_type: u8) -> Option<usize> {
-    match data_type {
-        2 | 3 => Some(1),
-        4 | 5 => Some(2),
-        0 | 6 | 7 => Some(4),
-        1 | 8 | 9 => Some(8),
-        _ => None,
+/// Takes the chunk's type from the dataset, and requires as many values as its chunks hold, when
+/// cd_values give these. Streams that SZ3's library or tools wrote carry no type.
+fn match_dataset(cd: &[c_uint], chunk: &mut Config) -> FResult<()> {
+    let Ok(dataset) = conf_from_cd(cd) else {
+        return Ok(());
+    };
+    if dataset.num == 0 {
+        return Ok(());
     }
-}
-
-/// Requires a chunk to hold the bytes the dataset's cd_values give, when they give any.
-fn check_chunk_size(cd: &[c_uint], chunk: &Config) -> FResult<()> {
-    let bytes = |c: &Config| c.num.checked_mul(type_size(c.data_type)?);
-    match conf_from_cd(cd) {
-        Ok(dataset) if dataset.num != 0 && bytes(&dataset).is_some() && bytes(&dataset) != bytes(chunk) => fail(
+    if dataset.num != chunk.num {
+        return fail(
             Kind::PlineCallback,
             "SZ3 HDF5 filter: the chunk does not hold as many values as the dataset's chunk shape",
-        ),
-        _ => Ok(()),
+        );
     }
+    if chunk.data_type != 0 && chunk.data_type != dataset.data_type {
+        return fail(
+            Kind::PlineCallback,
+            "SZ3 HDF5 filter: the chunk is of another type than the dataset",
+        );
+    }
+    chunk.data_type = dataset.data_type;
+    Ok(())
+}
+
+/// Whether SZ3 3.3.2 stored the dataset's chunks raw: those of fewer than 20 elements, and all
+/// chunks of types it did not support, for which it left the count at 0.
+fn stored_raw(cd: &[c_uint]) -> bool {
+    let has_version = cd[0] & 0xff == 0;
+    !has_version && conf_from_cd(cd).is_ok_and(|c| c.num < 20)
 }
 
 fn filter_impl(flags: c_uint, cd: &[c_uint], input: &[u8]) -> FResult<Option<Vec<u8>>> {
@@ -530,10 +539,8 @@ fn filter_impl(flags: c_uint, cd: &[c_uint], input: &[u8]) -> FResult<Option<Vec
             (0, 0, 0)
         };
         if magic != SZ3_MAGIC_NUMBER {
-            // 3.3.2 stored chunks of fewer than 20 elements raw, in under 20 * 8 bytes unless a filter
-            // before it changed their size, which cannot be known here. For types it did not support
-            // it stored 0 elements in cd_values, and every chunk raw.
-            if input.len() < 20 * 8 || conf_from_cd(cd).is_ok_and(|c| c.num == 0) {
+            // Their size is not checked: a filter before SZ3 may have changed it.
+            if stored_raw(cd) {
                 return Ok(None);
             }
             return fail(
@@ -562,7 +569,7 @@ fn filter_impl(flags: c_uint, cd: &[c_uint], input: &[u8]) -> FResult<Option<Vec
             .map_err(|e| (Kind::PlineCallback, e.to_string()))?;
         let mut c = Config::default();
         c.load(&mut r).map_err(|e| (Kind::PlineCallback, e.to_string()))?;
-        check_chunk_size(cd, &c)?;
+        match_dataset(cd, &mut c)?;
         c
     } else {
         let mut c = conf_from_cd(cd)?;
@@ -604,7 +611,12 @@ unsafe extern "C" fn filter(
             } else {
                 std::slice::from_raw_parts(cd_values, cd_nelmts)
             };
-            (cd, std::slice::from_raw_parts(*buf as *const u8, nbytes))
+            let input = if nbytes == 0 {
+                &[][..]
+            } else {
+                std::slice::from_raw_parts(*buf as *const u8, nbytes)
+            };
+            (cd, input)
         };
         match filter_impl(flags, cd, input)? {
             None => Ok(nbytes),
@@ -670,17 +682,54 @@ mod tests {
             filter_impl(H5Z_FLAG_REVERSE, &good, &z).unwrap().unwrap().len(),
             input.len()
         );
-        for other in [cd(&[20, 31], 0), cd(&[20, 30], 1)] {
-            assert!(filter_impl(H5Z_FLAG_REVERSE, &other, &z).is_err());
-            // a raw 3.3.2 chunk, whose size another filter may have changed
-            assert!(filter_impl(H5Z_FLAG_REVERSE, &other, &input[..40]).unwrap().is_none());
+        assert!(filter_impl(H5Z_FLAG_REVERSE, &cd(&[20, 31], 0), &z).is_err());
+        // damaged, however short
+        for n in [0, 15, 40, 159, 600] {
+            assert!(filter_impl(H5Z_FLAG_REVERSE, &good, &input[..n]).is_err());
         }
-        // 3.3.2 with a type it does not support
-        let mut none = Config::new(&[1]).unwrap();
-        (none.n, none.num, none.dims) = (0, 0, Vec::new());
-        let mut b = Vec::new();
-        none.save(&mut b).unwrap();
-        assert!(filter_impl(H5Z_FLAG_REVERSE, &words(&b), &input).unwrap().is_none());
+    }
+
+    #[test]
+    fn chunks_of_the_library_take_the_type_of_the_dataset() {
+        let v: Vec<i32> = (0..600).map(|i| i * 3).collect();
+        let mut conf = Config::new(&[600]).unwrap();
+        conf.abs_error_bound = 1.0;
+        let z = sz3::compress(&conf, &v).unwrap();
+        let mut cd = |data_type| {
+            conf.data_type = data_type;
+            let mut b = Vec::new();
+            conf.save(&mut b).unwrap();
+            [vec![version_int(SZ3_DATA_VER)], words(&b)].concat()
+        };
+        let out = filter_impl(H5Z_FLAG_REVERSE, &cd(7), &z).unwrap().unwrap();
+        for (o, x) in out.chunks(4).zip(&v) {
+            assert!((i32::from_le_bytes(o.try_into().unwrap()) - x).abs() <= 1);
+        }
+        // a chunk that states another type
+        let raw: Vec<u8> = v.iter().flat_map(|x| x.to_le_bytes()).collect();
+        let z = filter_impl(0, &cd(7), &raw).unwrap().unwrap();
+        assert!(filter_impl(H5Z_FLAG_REVERSE, &cd(0), &z).is_err());
+    }
+
+    #[test]
+    fn raw_chunks_of_3_3_2() {
+        let cd = |n: usize| {
+            let mut conf = Config::new(&[n.max(1)]).unwrap();
+            if n == 0 {
+                (conf.n, conf.num, conf.dims) = (0, 0, Vec::new());
+            }
+            let mut b = Vec::new();
+            conf.save(&mut b).unwrap();
+            words(&b)
+        };
+        let input = [1u8; 1000];
+        let raw = |cd: &[c_uint], n: usize| matches!(filter_impl(H5Z_FLAG_REVERSE, cd, &input[..n]), Ok(None));
+        assert!(raw(&cd(10), 40));
+        assert!(raw(&cd(10), 300)); // resized by another filter
+        assert!(raw(&cd(0), 1000)); // a type it did not support
+        assert!(!raw(&cd(20), 80));
+        // 3.4.0 stores none
+        assert!(!raw(&[vec![version_int(SZ3_DATA_VER)], cd(10)].concat(), 40));
     }
 
     #[test]

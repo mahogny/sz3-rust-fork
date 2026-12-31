@@ -1,7 +1,7 @@
 use std::marker::PhantomData;
 
 use super::{Decomposition, dims_array};
-use crate::blockwise::Padded;
+use crate::blockwise::{BlockCount, Padded};
 use crate::bytes::Reader;
 use crate::config::Config;
 use crate::encoder::BinStream;
@@ -193,7 +193,7 @@ impl<T: SzFloat, const N: usize, P: Predictor<T, N>, Q: Quantizer<T>> Decomposit
 
     fn load(&mut self, r: &mut Reader, conf: &Config) -> Result<()> {
         let bs = Self::block_size(conf)?;
-        let blocks = dims_array::<N>(conf)?.iter().map(|d| d.div_ceil(bs)).product();
+        let blocks = BlockCount::new(&dims_array::<N>(conf)?, bs);
         self.fallback.load(r, blocks)?;
         self.predictor.load(r, blocks)?;
         self.quantizer.load(r)

@@ -139,9 +139,9 @@ impl<T: SzFloat> ExaaltCompressor<T> {
             .decompress(cmp, conf.num.saturating_mul(16).saturating_add(1 << 20))?;
         let mut r = Reader::new(&buf);
         self.quantizer.load(&mut r)?;
-        self.encoder.load(&mut r)?;
+        self.encoder.load(&mut r, conf.num)?;
         let quant = self.encoder.decode(&mut r, conf.num)?;
-        self.encoder.load(&mut r)?;
+        self.encoder.load(&mut r, conf.num)?;
         let n_pred = if self.timestep_op == 1 {
             Self::dims2(conf)?.1
         } else {
@@ -238,6 +238,12 @@ fn compress_mt<T: SzFloat>(
     run_generic(conf, data, dec, &mut c, |c, cmp, out| c.decompress(conf, cmp, out))
 }
 
+/// The most bytes `raw` bytes may compress to. SZ3 allows twice as many, which the headers and code
+/// tables of a few values can exceed.
+fn output_cap(raw: usize) -> usize {
+    (2 * raw).max(raw + 8192)
+}
+
 fn run_generic<T: SzFloat, C>(
     conf: &Config,
     data: &mut [T],
@@ -250,7 +256,7 @@ where
 {
     let t = Instant::now();
     let mut out = Vec::new();
-    let size = c.compress_into(conf, data, &mut out, 2 * conf.num * T::SIZE)?;
+    let size = c.compress_into(conf, data, &mut out, output_cap(conf.num * T::SIZE))?;
     let ct = t.elapsed().as_secs_f64();
     if !dec {
         return Ok((size, None, ct, 0.0));
@@ -439,7 +445,7 @@ pub fn mdz_compress_2d(
         let mut raw = Vec::new();
         crate::bytes::ByteWriter::put_slice(&mut raw, &ts0);
         let mut out = Vec::new();
-        report.compressed_size += Zstd::default().compress(&raw, &mut out, raw.len() * 2)?;
+        report.compressed_size += Zstd::default().compress(&raw, &mut out, output_cap(raw.len()))?;
     }
     Ok(())
 }

@@ -1,6 +1,9 @@
 //! `mdz`: compresses a molecular-dynamics trajectory in memory and reports ratio, speed and error
 //! (SZ3's tools/mdz).
 
+#[macro_use]
+mod common;
+
 use std::ffi::OsString;
 use std::path::Path;
 use std::process::ExitCode;
@@ -10,10 +13,10 @@ use sz3::mdz::{COMPRESSOR_NAMES, MdzReport, mdz_compress_2d, mdz_compress_3d};
 use sz3::stats;
 
 fn usage() -> ! {
-    println!("Usage: ");
-    println!("For 2D input:   mdz file_path -2 n_frames n_atoms        -r reb");
-    println!("For 3D input:   mdz file_path -3 n_frames n_atoms n_dims(x,y,z) -r reb");
-    println!("Optional after the bound: batch_size method(0 VQ, 1 VQT, 2 MT, 3 LR, 4 TS, -1 auto) quant_bins");
+    outln!("Usage: ");
+    outln!("For 2D input:   mdz file_path -2 n_frames n_atoms        -r reb");
+    outln!("For 3D input:   mdz file_path -3 n_frames n_atoms n_dims(x,y,z) -r reb");
+    outln!("Optional after the bound: batch_size method(0 VQ, 1 VQT, 2 MT, 3 LR, 4 TS, -1 auto) quant_bins");
     std::process::exit(0);
 }
 
@@ -84,10 +87,10 @@ fn run(argv: &[OsString]) -> Result<(), String> {
     }
     .map_err(|e| e.to_string())?;
     for (a, b, m) in &report.batches {
-        println!("From {a} to {b} , Compressor = {}", COMPRESSOR_NAMES[*m]);
+        outln!("From {a} to {b} , Compressor = {}", COMPRESSOR_NAMES[*m]);
     }
     let ratio = (conf.num as f32 * 4.0) / report.compressed_size as f32;
-    println!(
+    outln!(
         "\nBatch={}\nCompression ratio={ratio:.3}\nCompression time={:.3}\nDecompression time={:.3}",
         if batch_size == 0 { dims[0] } else { batch_size },
         report.compress_time,
@@ -95,17 +98,11 @@ fn run(argv: &[OsString]) -> Result<(), String> {
     );
     let o: Vec<f64> = input.iter().map(|&x| x as f64).collect();
     let d: Vec<f64> = dec.iter().map(|&x| x as f64).collect();
-    print!("{}", stats::verify(&o, &d).report());
+    out!("{}", stats::verify(&o, &d).report());
     Ok(())
 }
 
 fn main() -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().collect();
-    match run(&args) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(e) => {
-            eprintln!("mdz: {e}");
-            ExitCode::FAILURE
-        }
-    }
+    common::exit_code("mdz", run(&args))
 }

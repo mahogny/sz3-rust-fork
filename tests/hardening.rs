@@ -117,7 +117,7 @@ fn a_bin_stream_error_is_permanent() {
     assert!(enc.decode_stream(&mut Reader::new(&buf), 3).is_err());
     let mut table = Vec::new();
     enc.save(&mut table);
-    enc.load(&mut Reader::new(&table)).unwrap();
+    enc.load(&mut Reader::new(&table), 1000).unwrap();
     let mut s = enc.decode_stream(&mut Reader::new(&buf), 3).unwrap();
     assert!(s.take_all().is_err());
     assert!(s.finish().is_err());
@@ -260,21 +260,21 @@ fn encoders_can_be_reused() {
     };
     let mut e = SegmentedEncoder::<HuffmanEncoder>::new(4);
     // a load that fails within a table
-    assert!(e.load(&mut Reader::new(&[1, 0, 0, 0, 5, 2, 0, 0, 0])).is_err());
+    assert!(e.load(&mut Reader::new(&[1, 0, 0, 0, 5, 2, 0, 0, 0]), 1000).is_err());
     assert!(e.decode(&mut Reader::new(&[0; 16]), 6).is_err());
     // encoding, then loading, and the reverse
     e.preprocess_encode(&[1, 7], 0);
-    e.load(&mut Reader::new(&table(&[0]))).unwrap();
+    e.load(&mut Reader::new(&table(&[0])), 1000).unwrap();
     e.save(&mut Vec::new());
     assert!(e.encode(&[1, 7], &mut Vec::new()).is_err());
-    e.load(&mut Reader::new(&table(&[1, 9]))).unwrap();
+    e.load(&mut Reader::new(&table(&[1, 9])), 1000).unwrap();
     e.preprocess_encode(&[5, 3, 3, 3, 3, 3], 0);
     assert!(e.decode(&mut Reader::new(&[0; 16]), 2).is_err());
 
     let mut v1 = HuffmanEncoderV1::new();
     assert!(v1.decode(&mut Reader::new(&[0; 8]), 1).is_err());
     assert!(v1.encode(&[1], &mut Vec::new()).is_err());
-    assert!(v1.load(&mut Reader::new(&[9, 0, 0, 0])).is_err());
+    assert!(v1.load(&mut Reader::new(&[9, 0, 0, 0]), 1000).is_err());
     assert!(v1.decode(&mut Reader::new(&[0; 8]), 1).is_err());
 }
 
@@ -375,4 +375,99 @@ fn a_bin_stream_hands_out_slices() {
     assert!(s.take(611).is_err());
     assert_eq!(s.take(610).unwrap().last(), Some(&39999));
     assert!(s.finish().is_ok());
+}
+
+#[test]
+fn integers_of_3_3_2_are_not_misread() {
+    let data: Vec<i64> = (0..500).map(|i| i * i).collect();
+    let mut conf = abs_conf(&[500], A::LORENZO_REG);
+    let old = |conf: &Config| {
+        let mut z = compress(conf, &data).unwrap();
+        z[4..8].copy_from_slice(&sz3::config::version_int("3.3.2").to_le_bytes());
+        z
+    };
+    assert!(matches!(
+        decompress::<i64>(&old(&conf)),
+        Err(sz3::Error::Unsupported(_))
+    ));
+    // Lossless data was, and is not today, stored in the integer type.
+    conf.cmpr_algo = A::LOSSLESS;
+    let raw: Vec<f64> = data.iter().map(|&x| f64::from_bits(x as u64)).collect();
+    let mut z = compress(&conf, &raw).unwrap();
+    z[4..8].copy_from_slice(&sz3::config::version_int("3.3.2").to_le_bytes());
+    assert_eq!(decompress::<i64>(&z).unwrap().1, data);
+}
+
+#[test]
+fn openmp_streams_decompress_in_parallel() {
+    let dims = [40, 30, 3];
+    let data: Vec<f32> = (0..3600).map(|i| (i as f32 * 0.01).sin() * 5.0).collect();
+    for algo in [A::INTERP_LORENZO, A::LORENZO_REG, A::BIOMD] {
+        let mut conf = abs_conf(&dims, algo);
+        conf.openmp = true;
+        let z = compress(&conf, &data).unwrap();
+        let out = decompress::<f32>(&z).unwrap().1;
+        assert!(data.iter().zip(&out).all(|(a, b)| (a - b).abs() <= 1e-3));
+        // damage anywhere is an error or other values, and the same one every time
+        for at in (16..z.len()).step_by(7) {
+            let mut bad = z.clone();
+            bad[at] ^= 0x55;
+            let first = decompress::<f32>(&bad).map(|r| r.1.iter().map(|v| v.to_bits()).collect::<Vec<_>>());
+            let again = decompress::<f32>(&bad).map(|r| r.1.iter().map(|v| v.to_bits()).collect::<Vec<_>>());
+            assert_eq!(first, again);
+        }
+    }
+    assert!(sz3::api::compress_omp(&mut Config::default(), &data, &mut Vec::new(), 1 << 20, 2).is_err());
+}
+
+#[test]
+fn mdz_takes_a_few_atoms() {
+    let mut x = 0f32;
+    for (frames, atoms) in [(10000, 3), (9, 2), (21, 4), (2, 2)] {
+        let data: Vec<f32> = (0..frames * atoms)
+            .map(|i| {
+                x += ((i * 7919) % 1013) as f32 * 1e-3 - 0.5;
+                x
+            })
+            .collect();
+        let out = mdz(frames, atoms, &data, 0, -1).unwrap();
+        assert!(data.iter().zip(&out).all(|(a, b)| (a - b).abs() <= 1e-3));
+    }
+}
+
+#[test]
+fn a_code_table_cannot_hold_more_symbols_than_bins() {
+    let bins: Vec<i32> = (0..100).collect();
+    let mut enc = HuffmanEncoder::new();
+    enc.preprocess_encode(&bins, 0);
+    let mut table = Vec::new();
+    enc.save(&mut table);
+    let mut dec = HuffmanEncoder::new();
+    assert!(dec.load(&mut Reader::new(&table), 100).is_ok());
+    assert!(dec.load(&mut Reader::new(&table), 99).is_err());
+    // nothing of the refused table is left
+    let mut empty = Vec::new();
+    dec.save(&mut empty);
+    assert_eq!(empty, [0; 4]);
+}
+
+#[test]
+fn a_compressor_compresses_once_and_decompresses_often() {
+    use sz3::{compressor::GenericCompressor, lossless::Zstd, quantizer::LinearQuantizer};
+    let conf = abs_conf(&[30, 30], A::LORENZO_REG);
+    let data: Vec<f32> = (0..900).map(|i| (i as f32 * 0.05).sin() * 1e3).collect();
+    let make = || {
+        let d =
+            sz3::algo::lorenzo_regression::<f32, 2, HuffmanEncoder>(&conf, LinearQuantizer::new(1e-3, 512)).unwrap();
+        GenericCompressor::new(d, HuffmanEncoder::new(), Zstd::default())
+    };
+    let (mut c, mut z) = (make(), Vec::new());
+    c.compress(&conf, &mut data.clone(), &mut z, 1 << 20).unwrap();
+    assert!(c.compress(&conf, &mut data.clone(), &mut Vec::new(), 1 << 20).is_err());
+    let mut d = make();
+    for _ in 0..3 {
+        let mut out = vec![0f32; 900];
+        d.decompress(&conf, &z, &mut out).unwrap();
+        assert!(data.iter().zip(&out).all(|(a, b)| (a - b).abs() <= 1e-3));
+    }
 }

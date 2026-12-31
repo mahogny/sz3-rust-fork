@@ -34,7 +34,7 @@ fn encode(bins: &[i32]) -> Encoded {
 fn decode(e: &Encoded, n: usize) -> Vec<i32> {
     let mut dec = HuffmanEncoder::new();
     let mut t = Reader::new(&e.tree);
-    dec.load(&mut t).unwrap();
+    dec.load(&mut t, 1 << 24).unwrap();
     assert_eq!(t.remaining(), 0);
     let mut d = Reader::new(&e.data);
     let out = dec.decode(&mut d, n).unwrap();
@@ -111,7 +111,7 @@ fn empty() {
     assert_eq!(e.data.len(), 8);
     // An empty table cannot produce values.
     let mut dec = HuffmanEncoder::new();
-    dec.load(&mut Reader::new(&e.tree)).unwrap();
+    dec.load(&mut Reader::new(&e.tree), 1 << 24).unwrap();
     assert!(dec.decode(&mut Reader::new(&e.data), 1).is_err());
 }
 
@@ -298,7 +298,7 @@ fn copies_are_independent() {
     copy.encode(&bins, &mut buf).unwrap();
     let mut dec = HuffmanEncoder::new();
     let mut r = Reader::new(&buf);
-    dec.load(&mut r).unwrap();
+    dec.load(&mut r, 1 << 24).unwrap();
     assert_eq!(dec.decode(&mut r, bins.len()).unwrap(), bins);
 }
 
@@ -324,7 +324,7 @@ fn wrong_value_count_is_an_error() {
     let e = encode(&bins);
     for n in [0, 1, bins.len() - 1, bins.len() + 1, bins.len() * 40] {
         let mut dec = HuffmanEncoder::new();
-        dec.load(&mut Reader::new(&e.tree)).unwrap();
+        dec.load(&mut Reader::new(&e.tree), 1 << 24).unwrap();
         assert!(dec.decode(&mut Reader::new(&e.data), n).is_err(), "{n}");
     }
 }
@@ -332,7 +332,7 @@ fn wrong_value_count_is_an_error() {
 /// Decodes a possibly corrupted stream; true if it decoded.
 fn try_decode(tree: &[u8], data: &[u8], n: usize) -> bool {
     let mut dec = HuffmanEncoder::new();
-    if dec.load(&mut Reader::new(tree)).is_err() {
+    if dec.load(&mut Reader::new(tree), 1 << 24).is_err() {
         return false;
     }
     match dec.decode(&mut Reader::new(data), n) {
@@ -418,7 +418,7 @@ fn segmented_round_trip(bins: &[i32]) -> Vec<i32> {
     enc.encode(bins, &mut buf).unwrap();
     let mut dec = SegmentedEncoder::<HuffmanEncoder>::new(u32::MAX);
     let mut r = Reader::new(&buf);
-    dec.load(&mut r).unwrap();
+    dec.load(&mut r, 1 << 24).unwrap();
     dec.decode(&mut r, bins.len()).unwrap()
 }
 
@@ -449,7 +449,7 @@ fn segmented_corrupt_segment_tables() {
         b.extend_from_slice(rest);
         b
     };
-    let load = |b: &[u8], dec: &mut SegmentedEncoder<HuffmanEncoder>| dec.load(&mut Reader::new(b));
+    let load = |b: &[u8], dec: &mut SegmentedEncoder<HuffmanEncoder>| dec.load(&mut Reader::new(b), 1 << 24);
 
     let mut dec = SegmentedEncoder::<HuffmanEncoder>::new(u32::MAX);
     let max = [0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01]; // 2^64 - 1

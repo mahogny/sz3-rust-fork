@@ -18,6 +18,8 @@ pub struct GenericCompressor<T, D, E, L> {
     pub decomposition: D,
     pub encoder: E,
     pub lossless: L,
+    /// Whether `encode_bins` ran, after which the parts hold the side information of that data.
+    used: bool,
     _t: PhantomData<T>,
 }
 
@@ -27,18 +29,32 @@ impl<T: SzFloat, D: Decomposition<T>, E: Encoder, L: Lossless> GenericCompressor
             decomposition,
             encoder,
             lossless,
+            used: false,
             _t: PhantomData,
         }
     }
 
-    /// The bytes handed to the lossless stage.
+    /// The bytes handed to the lossless stage. A compressor compresses once; a second time is an
+    /// error.
     pub fn encode(&mut self, conf: &Config, data: &mut [T]) -> Result<Vec<u8>> {
+        self.check_unused()?;
         let bins = self.decomposition.compress(conf, data)?;
         self.encode_bins(bins)
     }
 
+    fn check_unused(&self) -> Result<()> {
+        if self.used {
+            return Err(Error::InvalidArgument(
+                "a compressor compresses once; make a new one".into(),
+            ));
+        }
+        Ok(())
+    }
+
     /// As [`GenericCompressor::encode`], from the bins the decomposition gave.
     pub fn encode_bins(&mut self, bins: Vec<i32>) -> Result<Vec<u8>> {
+        self.check_unused()?;
+        self.used = true;
         let (lo, hi) = self.decomposition.out_range();
         if lo != 0 {
             return Err(Error::InvalidArgument(
@@ -67,9 +83,10 @@ impl<T: SzFloat, D: Decomposition<T>, E: Encoder, L: Lossless> GenericCompressor
         let buf = self.lossless.decompress(cmp, max_len)?;
         let mut r = Reader::new(&buf);
         self.decomposition.load(&mut r, conf)?;
-        self.encoder.load(&mut r)?;
+        let max_bins = self.decomposition.max_bins(conf);
+        self.encoder.load(&mut r, max_bins)?;
         let n = r.u64()?;
-        if n > self.decomposition.max_bins(conf) as u64 {
+        if n > max_bins as u64 {
             return corrupt("more bins than the data has elements");
         }
         let mut bins = self.encoder.decode_stream(&mut r, n as usize)?;

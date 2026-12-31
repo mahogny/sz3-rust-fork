@@ -1,6 +1,6 @@
 #![allow(non_snake_case)]
 //! SZ3's C API (`sz3c.h`) over sz3-rust: the same symbols and semantics, so C, Fortran and other
-//! callers of `libSZ3c` can switch libraries without changes.
+//! callers of `libSZ3c` can switch libraries by linking again.
 //!
 //! Errors return NULL with a message on stderr. Buffers are `malloc`ed; free them with
 //! `free_buf()` (or `free()`).
@@ -132,13 +132,14 @@ pub unsafe extern "C" fn SZ_compress_args(
 }
 
 fn decompress_typed<T: SzData>(bytes: &[u8], n: usize) -> Result<*mut c_void, String> {
-    let (conf, out) = sz3::decompress::<T>(bytes).map_err(|e| e.to_string())?;
-    if conf.num != n {
+    // before decompressing, which may take much more memory than the caller expects
+    let stored = sz3::api::stream_config(bytes).map_err(|e| e.to_string())?.num;
+    if stored != n {
         return Err(format!(
-            "the data holds {} values, not the {n} the dimensions give",
-            conf.num
+            "the data holds {stored} values, not the {n} the dimensions give"
         ));
     }
+    let (_, out) = sz3::decompress::<T>(bytes).map_err(|e| e.to_string())?;
     let mut raw = Vec::new();
     raw.try_reserve_exact(n * T::SIZE).map_err(|_| "out of memory")?;
     for v in out {

@@ -1,5 +1,8 @@
 //! `sz3` command line tool, argument-compatible with SZ3's C++ `sz3`.
 
+#[macro_use]
+mod common;
+
 use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::path::Path;
@@ -9,21 +12,6 @@ use std::time::Instant;
 use sz3::bytes::ByteWriter;
 use sz3::config::{EB_MAP, SZ3_DATA_VER, SZ3_VERSION, eb, fmt_g_prec, match_enum, strtod};
 use sz3::{Config, SzData, compress, decompress_with, stats};
-
-/// Writes to standard output, ending quietly once nobody reads it, where `print!` would panic.
-fn put(args: std::fmt::Arguments) {
-    if std::io::stdout().write_fmt(args).is_err() {
-        std::process::exit(1);
-    }
-}
-
-macro_rules! out {
-    ($($a:tt)*) => { put(format_args!($($a)*)) };
-}
-
-macro_rules! outln {
-    ($($a:tt)*) => { put(format_args!("{}\n", format_args!($($a)*))) };
-}
 
 fn usage() -> ! {
     out!(
@@ -95,6 +83,8 @@ struct Args {
     con_path: Option<OsString>,
     dec_path: Option<OsString>,
     del_cmp_path: bool,
+    /// Set once the compressed file is being written.
+    wrote_cmp: std::cell::Cell<bool>,
     eb_mode: Option<String>,
     eb: Option<f64>,
     abs: Option<f64>,
@@ -137,6 +127,7 @@ fn parse_args(argv: &[OsString]) -> Result<Args, String> {
         con_path: None,
         dec_path: None,
         del_cmp_path: false,
+        wrote_cmp: Default::default(),
         eb_mode: None,
         eb: None,
         abs: None,
@@ -263,6 +254,14 @@ fn parse_args(argv: &[OsString]) -> Result<Args, String> {
     if a.in_path.is_none() || (a.eb_mode.is_none() && a.con_path.is_none()) {
         a.compression = false;
     }
+    if a.del_cmp_path {
+        if !a.compression {
+            return Err("compression needs an error bound (-M or -c)".into());
+        }
+        if a.dec_path == a.cmp_path {
+            return Err("the output (-o) has the name of the temporary file".into());
+        }
+    }
     if a.decompression && a.cmp_path.is_none() {
         // -z without a name writes <input>.sz
         match &a.in_path {
@@ -333,6 +332,7 @@ fn run_compress<T: SzData>(a: &Args, conf: &Config) -> Result<(), String> {
         .unwrap_or_else(|| with_suffix(inp.as_os_str(), ".sz"));
     let path = Path::new(&out);
     let out = path.display();
+    a.wrote_cmp.set(true);
     std::fs::write(path, &bytes).map_err(|e| format!("cannot write {out}: {e}"))?;
     outln!(
         "compression ratio = {:.2} ",
@@ -376,7 +376,7 @@ fn run_decompress<T: SzData + std::fmt::Display>(a: &Args, conf: &mut Config) ->
 fn run(argv: &[OsString]) -> Result<(), String> {
     let a = parse_args(argv)?;
     let result = process(&a);
-    if a.del_cmp_path {
+    if a.del_cmp_path && a.wrote_cmp.get() {
         let _ = std::fs::remove_file(a.cmp_path.as_deref().unwrap());
     }
     result
@@ -453,11 +453,5 @@ fn process(a: &Args) -> Result<(), String> {
 
 fn main() -> ExitCode {
     let argv: Vec<OsString> = std::env::args_os().collect();
-    match run(&argv) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(e) => {
-            eprintln!("sz3: {e}");
-            ExitCode::FAILURE
-        }
-    }
+    common::exit_code("sz3", run(&argv))
 }

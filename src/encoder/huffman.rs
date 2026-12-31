@@ -274,9 +274,33 @@ impl HuffmanEncoder {
         }
     }
 
+    fn load_table(&mut self, r: &mut Reader, max_bins: usize) -> Result<()> {
+        let d = r.u32()? as usize;
+        if d > max_bins {
+            return corrupt("Huffman: more symbols than bins");
+        }
+        if d > 0 {
+            self.offset = r.i32()?;
+        }
+        if d == 1 {
+            self.syms = vec![0];
+            self.lens = vec![0];
+        } else if d > 1 {
+            // Every bin after the first takes at least two bits of the table.
+            if d - 1 > r.remaining() * 4 {
+                return corrupt("Huffman: code table exceeds the buffer");
+            }
+            let mut br = BitReader { p: r.rest(), pos: 0 };
+            self.read_table(&mut br, d)?;
+            let used = br.bytes();
+            r.skip(used)?;
+        }
+        self.build_decoder()
+    }
+
     fn read_table(&mut self, r: &mut BitReader, d: usize) -> Result<()> {
-        self.syms = vec![0; d];
-        self.lens = vec![0; d];
+        self.syms = zeros(d)?;
+        self.lens = zeros(d)?;
         // offset + bin must stay an i32.
         let max_sym = (i32::MAX as u32).wrapping_sub(self.offset as u32) as u64;
         let mut s: u64 = 0;
@@ -334,7 +358,7 @@ impl HuffmanEncoder {
             self.limit[l] = (self.first[l] + self.count[l]) << (MAX_LEN - l);
         }
         let mut pos = self.base;
-        self.sorted = vec![0; d];
+        self.sorted = zeros(d)?;
         for i in 0..d {
             let l = self.lens[i] as usize;
             self.sorted[pos[l] as usize] = (self.offset as u32).wrapping_add(self.syms[i] as u32) as i32;
@@ -705,26 +729,13 @@ impl Encoder for HuffmanEncoder {
         Ok(())
     }
 
-    fn load(&mut self, r: &mut Reader) -> Result<()> {
+    fn load(&mut self, r: &mut Reader, max_bins: usize) -> Result<()> {
         *self = HuffmanEncoder::new();
-        let d = r.u32()? as usize;
-        if d > 0 {
-            self.offset = r.i32()?;
+        let loaded = self.load_table(r, max_bins);
+        if loaded.is_err() {
+            *self = HuffmanEncoder::new();
         }
-        if d == 1 {
-            self.syms = vec![0];
-            self.lens = vec![0];
-        } else if d > 1 {
-            // Every bin after the first takes at least two bits of the table.
-            if d - 1 > r.remaining() * 4 {
-                return corrupt("Huffman: code table exceeds the buffer");
-            }
-            let mut br = BitReader { p: r.rest(), pos: 0 };
-            self.read_table(&mut br, d)?;
-            let used = br.bytes();
-            r.skip(used)?;
-        }
-        self.build_decoder()
+        loaded
     }
 
     fn decode(&self, r: &mut Reader, n: usize) -> Result<Vec<i32>> {
@@ -822,7 +833,7 @@ mod tests {
         enc.encode(bins, &mut buf).unwrap();
         let mut dec = HuffmanEncoder::new();
         let mut r = Reader::new(&buf);
-        dec.load(&mut r).unwrap();
+        dec.load(&mut r, 1000).unwrap();
         assert_eq!(dec.decode(&mut r, bins.len()).unwrap(), bins);
         assert_eq!(r.remaining(), 0);
         buf

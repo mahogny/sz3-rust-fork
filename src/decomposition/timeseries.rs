@@ -5,7 +5,7 @@
 use std::marker::PhantomData;
 
 use super::Decomposition;
-use crate::blockwise::Padded;
+use crate::blockwise::{BlockCount, Padded};
 use crate::bytes::Reader;
 use crate::config::Config;
 use crate::error::{Error, Result, corrupt};
@@ -148,7 +148,7 @@ impl<T: SzFloat, P: Predictor<T, 1>, Q: Quantizer<T>> Decomposition<T> for TimeS
 
     fn load(&mut self, r: &mut Reader, conf: &Config) -> Result<()> {
         let (_, points, bs) = Self::shape(conf)?;
-        let blocks = points.div_ceil(bs);
+        let blocks = BlockCount::new(&[points], bs);
         self.fallback.load(r, blocks)?;
         self.predictor.load(r, blocks)?;
         self.quantizer.load(r)

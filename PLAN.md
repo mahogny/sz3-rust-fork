@@ -20,7 +20,7 @@ Port of [SZ3](https://github.com/szcompressor/SZ3) (reference: v3.4.0, data form
    | `SZGenericCompressor`          | `compressor::GenericCompressor<D,E,L>`  |
 
    Everything above zstd is native Rust that we own and control. zstd is the only
-   external codec (via `zstd-safe`).
+   external codec (`zstd-pure-rs`, also Rust).
 
 2. **Byte-compatible format.** A stream written by the Rust port decodes with C++ SZ3 and
    vice versa. Where the C++ code is deterministic (all non-OpenMP paths), the Rust port

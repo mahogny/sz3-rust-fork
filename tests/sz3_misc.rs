@@ -197,7 +197,7 @@ fn encoder_round_trip<E: Encoder + Default>() {
     enc.save(&mut table);
 
     let mut dec = E::default();
-    dec.load(&mut Reader::new(&table)).unwrap();
+    dec.load(&mut Reader::new(&table), 1 << 24).unwrap();
     assert_eq!(dec.decode(&mut Reader::new(&payload), data.len()).unwrap(), data);
 }
 

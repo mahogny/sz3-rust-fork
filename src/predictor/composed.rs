@@ -1,7 +1,7 @@
 use std::marker::PhantomData;
 
 use super::Predictor;
-use crate::blockwise::Block;
+use crate::blockwise::{Block, BlockCount};
 use crate::bytes::{ByteWriter, Reader};
 use crate::encoder::{Encoder, HuffmanEncoder};
 use crate::error::{Result, corrupt};
@@ -112,18 +112,20 @@ impl<T: SzFloat, const N: usize, E: Encoder + Default> Predictor<T, N> for Compo
         Ok(())
     }
 
-    fn load(&mut self, r: &mut Reader, max_blocks: usize) -> Result<()> {
+    fn load(&mut self, r: &mut Reader, blocks: BlockCount) -> Result<()> {
         for p in &mut self.predictors {
-            p.load(r, max_blocks)?;
+            p.load(r, blocks)?;
         }
+        self.selection.clear();
+        self.current_index = 0;
         let n = r.u64()?;
-        if n > max_blocks as u64 {
+        if n > blocks.all as u64 {
             return corrupt("more predictor selections than blocks");
         }
         if n > 0 {
             let mut enc = E::default();
-            enc.load(r)?;
             let n = usize::try_from(n).or_else(|_| corrupt("selection count overflows"))?;
+            enc.load(r, n)?;
             self.selection = enc.decode(r, n)?;
         }
         Ok(())

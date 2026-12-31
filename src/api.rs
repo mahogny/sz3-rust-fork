@@ -4,6 +4,9 @@
 //! [ magic u32 | data version u32 | payload size u64 | payload | config ]
 //! ```
 
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use crate::algo;
 use crate::bytes::{ByteWriter, Pod, Reader};
 use crate::config::{
@@ -44,14 +47,14 @@ fn too_many_dimensions() -> Error {
     Error::InvalidArgument("Data dimension higher than 4 is not supported.".into())
 }
 
-/// The shape fields are public, so check that they agree before anything divides by or indexes
-/// with them.
 /// Whether a dimension of 1 accompanies others. `set_dims` drops these, in SZ3 too; each would triple
 /// the memory that blockwise decompression pads its grid to.
 fn has_idle_dimension(dims: &[usize]) -> bool {
     dims.len() > 1 && dims.contains(&1)
 }
 
+/// The shape fields are public, so check that they agree before anything divides by or indexes
+/// with them.
 pub(crate) fn check_shape(conf: &Config) -> Result<()> {
     if conf.dims.is_empty() {
         return Err(Error::InvalidArgument("the configuration has no dimensions".into()));
@@ -254,6 +257,10 @@ pub fn compress_omp<F: SzFloat>(
     cap: usize,
     threads: usize,
 ) -> Result<usize> {
+    check_shape(conf)?;
+    if data.len() != conf.num {
+        return Err(Error::InvalidArgument("the data does not match the dimensions".into()));
+    }
     let (split, outer, ext, inner) = omp_split(conf);
     // {1, 1, 3} drops to its xyz axis alone, which BioMD needs whole.
     let nt = if conf.cmpr_algo == A::BIOMD && conf.n == 1 {
@@ -480,6 +487,16 @@ fn decompress_payload<T: SzData>(conf: &mut Config, payload: &[u8]) -> Result<Ve
             Ok(T::from_f64_vec(v).unwrap())
         };
     }
+    // Before 3.4.0 integers were coded as such. Read as today's, most give wrong values, not errors.
+    if conf.sz3_data_ver < version_int("3.4.0") {
+        if conf.cmpr_algo == A::LOSSLESS && !conf.openmp {
+            return lossless_values(conf, payload);
+        }
+        let ver = version_str(conf.sz3_data_ver);
+        return Err(Error::Unsupported(format!(
+            "integers in data version {ver} can only be decompressed with SZ3 v{ver}"
+        )));
+    }
     if T::FLOAT_SIZE == 4 {
         let mut v = zeros::<f32>(conf.num)?;
         decompress_impl(conf, payload, &mut v)?;
@@ -530,14 +547,28 @@ pub fn dispatch_decompress<F: SzFloat>(conf: &Config, cmp: &[u8], out: &mut [F])
 }
 
 fn decompress_lossless<F: SzFloat>(conf: &Config, cmp: &[u8], out: &mut [F]) -> Result<()> {
-    let bytes = Zstd::default().decompress(cmp, conf.num * F::SIZE)?;
-    if bytes.len() != conf.num * F::SIZE {
-        return corrupt("Decompressed data size does not match the original data size");
-    }
+    let bytes = lossless_bytes(cmp, conf.num.checked_mul(F::SIZE))?;
     for (o, c) in out.iter_mut().zip(bytes.chunks_exact(F::SIZE)) {
         *o = F::read_le(c);
     }
     Ok(())
+}
+
+/// Values of any type stored losslessly.
+fn lossless_values<T: SzData>(conf: &Config, cmp: &[u8]) -> Result<Vec<T>> {
+    let bytes = lossless_bytes(cmp, conf.num.checked_mul(T::SIZE))?;
+    let mut out = with_room(conf.num)?;
+    out.extend(bytes.chunks_exact(T::SIZE).map(T::read_le));
+    Ok(out)
+}
+
+fn lossless_bytes(cmp: &[u8], size: Option<usize>) -> Result<Vec<u8>> {
+    let size = size.ok_or(Error::OutOfMemory(usize::MAX))?;
+    let bytes = Zstd::default().decompress(cmp, size)?;
+    if bytes.len() != size {
+        return corrupt("Decompressed data size does not match the original data size");
+    }
+    Ok(bytes)
 }
 
 /// Reads the chunked layout SZ3 writes with OpenMP: a chunk count, each chunk's config, each
@@ -553,7 +584,10 @@ fn decompress_omp<F: SzFloat>(conf: &Config, cmp: &[u8], out: &mut [F]) -> Resul
     let ext = conf.dims[split];
     let outer = if split == 1 { conf.dims[0] } else { 1 };
     let inner = conf.num / (outer * ext);
-    let mut confs = Vec::with_capacity(nt);
+    if nt > ext || nt > cmp.len() / 8 {
+        return corrupt("OMP: more chunks than the data can have");
+    }
+    let mut confs = with_room(nt)?;
     for _ in 0..nt {
         let mut c = Config::default();
         load_config(&mut c, &mut r)?;
@@ -561,25 +595,80 @@ fn decompress_omp<F: SzFloat>(conf: &Config, cmp: &[u8], out: &mut [F]) -> Resul
         confs.push(c);
     }
     let sizes: Vec<u64> = r.vec(nt as u64)?;
+    // Without an outer dimension the chunks lie one after the other in the output.
+    let mut gathered = Vec::new();
+    let mut rest = if outer > 1 {
+        gathered = zeros::<F>(conf.num)?;
+        &mut gathered[..]
+    } else {
+        &mut out[..conf.num]
+    };
+    let bounds = |t: usize| (t * ext / nt, (t + 1) * ext / nt);
+    let mut jobs = with_room(nt)?;
     for (t, c) in confs.iter().enumerate() {
-        let lo = t * ext / nt;
-        let hi = (t + 1) * ext / nt;
-        let run = (hi - lo) * inner;
-        if c.num != outer * run {
+        let (lo, hi) = bounds(t);
+        if c.num != outer * (hi - lo) * inner {
             return Err(Error::Corrupt(
                 "a chunk of the OpenMP stream does not match its share of the data".into(),
             ));
         }
         let chunk = r.take(usize::try_from(sizes[t]).or_else(|_| corrupt("chunk size overflows"))?)?;
-        if outer > 1 {
-            let mut g = zeros::<F>(c.num)?;
-            dispatch_decompress(c, chunk, &mut g)?;
+        let (dst, tail) = rest.split_at_mut(c.num);
+        rest = tail;
+        jobs.push((t, c, chunk, dst));
+    }
+    run_parallel(jobs, num_threads(), |(t, c, chunk, dst)| {
+        dispatch_decompress(c, chunk, dst).map_err(|e| (t, e))
+    })?;
+    if outer > 1 {
+        let mut src = &gathered[..];
+        for t in 0..nt {
+            let (lo, hi) = bounds(t);
+            let run = (hi - lo) * inner;
             for o in 0..outer {
-                out[(o * ext + lo) * inner..][..run].copy_from_slice(&g[o * run..][..run]);
+                let (row, tail) = src.split_at(run);
+                out[(o * ext + lo) * inner..][..run].copy_from_slice(row);
+                src = tail;
             }
-        } else {
-            dispatch_decompress(c, chunk, &mut out[lo * inner..lo * inner + run])?;
         }
     }
     Ok(())
+}
+
+/// Runs the jobs in order on up to `threads` threads, this one included. After an error no more are
+/// started; the error of the first job that failed is returned.
+fn run_parallel<J: Send>(
+    jobs: Vec<J>,
+    threads: usize,
+    run: impl Fn(J) -> std::result::Result<(), (usize, Error)> + Sync,
+) -> Result<()> {
+    let extra = threads.min(jobs.len()).saturating_sub(1);
+    let queue = Mutex::new(jobs.into_iter());
+    let next = || queue.lock().unwrap_or_else(|e| e.into_inner()).next();
+    let failed = AtomicBool::new(false);
+    let work = || {
+        while !failed.load(Ordering::Relaxed)
+            && let Some(job) = next()
+        {
+            if let Err(e) = run(job) {
+                failed.store(true, Ordering::Relaxed);
+                return Some(e);
+            }
+        }
+        None
+    };
+    let first = std::thread::scope(|s| {
+        // Where the system refuses a thread, the others do its work.
+        let others: Vec<_> = (0..extra)
+            .map_while(|_| std::thread::Builder::new().spawn_scoped(s, work).ok())
+            .collect();
+        let mine = work();
+        others
+            .into_iter()
+            .map(|h| h.join().unwrap_or_else(|p| std::panic::resume_unwind(p)))
+            .chain([mine])
+            .flatten()
+            .min_by_key(|e| e.0)
+    });
+    first.map_or(Ok(()), |(_, e)| Err(e))
 }

@@ -7,7 +7,7 @@
 
 use super::{BinStream, Encoder};
 use crate::bytes::Reader;
-use crate::error::{Error, Result, corrupt, with_room};
+use crate::error::{Error, Result, corrupt, with_room, zeros};
 
 #[derive(Clone, Copy, Default)]
 struct Node {
@@ -62,10 +62,10 @@ impl HuffmanEncoderV1 {
         } else {
             Node::default()
         };
-        self.nodes = Vec::with_capacity(n);
+        self.nodes = with_room(n)?;
         self.nodes.push(root);
-        let mut seen = vec![false; n];
-        seen[0] = true;
+        let mut seen = zeros::<u8>(n)?;
+        seen[0] = 1;
         // (pool index, stream index); iterative, so a deep tree cannot overflow the stack.
         let mut stack = vec![(0usize, 0usize)];
         while let Some((node, i)) = stack.pop() {
@@ -81,10 +81,10 @@ impl HuffmanEncoderV1 {
                 if c <= i || c >= n {
                     return corrupt("Huffman V1: invalid child index in tree");
                 }
-                if seen[c] {
+                if seen[c] != 0 {
                     return corrupt("Huffman V1: tree node reached twice");
                 }
-                seen[c] = true;
+                seen[c] = 1;
                 kids[side] = self.nodes.len() as u32;
                 self.nodes.push(Node {
                     leaf: t_at(c) != 0,
@@ -113,7 +113,7 @@ impl Encoder for HuffmanEncoderV1 {
         ))
     }
 
-    fn load(&mut self, r: &mut Reader) -> Result<()> {
+    fn load(&mut self, r: &mut Reader, max_bins: usize) -> Result<()> {
         *self = Self::default();
         self.offset = r.i32()?;
         if r.remaining() < 8 {
@@ -121,7 +121,8 @@ impl Encoder for HuffmanEncoderV1 {
         }
         let hdr = r.take(8)?;
         let n = u32::from_be_bytes(hdr[..4].try_into().unwrap()) as usize;
-        if n == 0 || n > r.remaining() {
+        // a full binary tree has one node less than twice its leaves
+        if n == 0 || n > r.remaining() || n > max_bins.max(1).saturating_mul(2) {
             return corrupt("Huffman V1: invalid node count");
         }
         let w = if n <= 256 {

@@ -198,3 +198,36 @@ fn printing_the_configuration_keeps_the_requested_bound() {
     assert!(r.status.success());
     assert!(String::from_utf8_lossy(&r.stdout).contains("RelErrorBound = 0.001"));
 }
+
+#[test]
+fn the_temporary_file_is_removed_only_by_the_run_that_wrote_it() {
+    let dir = work_dir("cli_tmp");
+    let input = dir.join("in.dat");
+    std::fs::copy(INPUT, &input).unwrap();
+    let (i, tmp, out) = (input.to_str().unwrap(), dir.join("in.dat.sz.tmp"), dir.join("out"));
+    let o = out.to_str().unwrap();
+    std::fs::write(&tmp, b"mine").unwrap();
+    // wrong dimensions; no error bound; the output is the temporary file
+    let bound = ["-M", "ABS", "1e-3"];
+    for args in [
+        [&["-f", "-1", "8191", "-i", i, "-o", o][..], &bound].concat(),
+        vec!["-f", "-1", "8192", "-i", i, "-o", o],
+        [&["-f", "-1", "8192", "-i", i, "-o", tmp.to_str().unwrap()][..], &bound].concat(),
+    ] {
+        assert_eq!(sz3(&args).status.code(), Some(1));
+        assert_eq!(std::fs::read(&tmp).unwrap(), b"mine");
+    }
+    std::fs::remove_file(&tmp).unwrap();
+    // nobody reads the output: the files are still written, and the run fails
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let status = std::process::Command::new(env!("CARGO_BIN_EXE_sz3"))
+        .args(["-f", "-1", "8192", "-i", i, "-o", o, "-a"])
+        .args(bound)
+        .stdout(writer)
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(1));
+    assert_eq!(std::fs::metadata(&out).unwrap().len(), 32768);
+    assert!(!tmp.exists());
+}

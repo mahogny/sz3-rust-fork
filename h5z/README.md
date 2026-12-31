@@ -2,7 +2,8 @@
 
 `libhdf5sz3.so`: the SZ3 HDF5 filter plugin, implemented with sz3-rust. Same filter id, cd_values
 layout and chunk format as SZ3's H5Z-SZ3, so files written by either read with the other; it also
-reads files written by SZ3 3.3.2's filter. `H5Pset_sz3` is exported (`include/H5Z_SZ3.h`).
+reads files written by SZ3 3.3.2's filter, except lossy integers, which 3.3.2 coded differently.
+`H5Pset_sz3` is exported (`include/H5Z_SZ3.h`).
 
 ```sh
 cargo build --release -p sz3-h5z

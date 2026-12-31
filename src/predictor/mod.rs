@@ -8,7 +8,7 @@ pub use composed::ComposedPredictor;
 pub use lorenzo::{LorenzoPredictor, lorenzo_predict};
 pub use regression::{RegressionPredictor, regression_predict};
 
-use crate::blockwise::Block;
+use crate::blockwise::{Block, BlockCount};
 use crate::bytes::Reader;
 use crate::error::Result;
 use crate::types::SzFloat;
@@ -41,8 +41,8 @@ pub trait Predictor<T: SzFloat, const N: usize> {
     fn predict(&self, data: &[T], pos: usize, idx: &[usize; N], strides: &[usize; N]) -> T;
     fn estimate_error(&self, data: &[T], pos: usize, idx: &[usize; N], strides: &[usize; N]) -> T;
     fn save(&mut self, out: &mut Vec<u8>) -> Result<()>;
-    /// Reads what `save` wrote; `max_blocks` bounds the block count the stream may claim.
-    fn load(&mut self, r: &mut Reader, max_blocks: usize) -> Result<()>;
+    /// Reads what `save` wrote; `blocks` bounds the counts the stream may claim.
+    fn load(&mut self, r: &mut Reader, blocks: BlockCount) -> Result<()>;
     /// Zero layers this predictor reads before each dimension.
     fn padding(&self) -> usize {
         0

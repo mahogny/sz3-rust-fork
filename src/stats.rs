@@ -101,7 +101,8 @@ fn fixed(v: f64) -> String {
 }
 
 impl Quality {
-    /// The lines SZ3's `verify` prints.
+    /// The lines SZ3's `verify` prints. It sums squares in the type of the data, so its last digits
+    /// can differ, and all of them where that overflows.
     pub fn report(&self) -> String {
         let q = self;
         [

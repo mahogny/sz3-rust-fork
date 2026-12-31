@@ -2,7 +2,7 @@
 
 - Format: 1
 - Upstream: SZ3 3.4.0, commit 36430a96a491484f1774ec3e256d9573cc35e410
-- Audited: 2026-12-31, 2 rounds
+- Audited: 2026-12-31, 3 rounds
 - Not covered: none known
 
 Streams are byte-identical for the same input, settings and zstd version (1.5.7), except as listed here and for
@@ -39,7 +39,7 @@ Only the choice of levels is affected, and with it the ratio, by less than 1% in
 ### SZ3-D005: HDF5 chunks that do not fit the dataset are refused
 - Reason: safety
 - Output: none
-- Upstream: returns them to HDF5; see SZ3-B003
+- Upstream: returns them to HDF5; see SZ3-B003 and SZ3-B024
 - Here: an error, except for the raw chunks SZ3 3.3.2 stored, whose size another filter may have changed
 
 ### SZ3-D006: zstd is zstd-pure-rs

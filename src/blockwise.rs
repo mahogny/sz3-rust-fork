@@ -88,6 +88,27 @@ fn for_each_row<const N: usize>(dims: &[usize; N], base: usize, strides: &[usize
     }
 }
 
+/// How many blocks a grid has.
+#[derive(Clone, Copy, Debug)]
+pub struct BlockCount {
+    pub all: usize,
+    /// Those at least two values wide in every dimension, the only ones regression can fit.
+    pub thick: usize,
+}
+
+impl BlockCount {
+    pub fn new(dims: &[usize], block_size: usize) -> Self {
+        let thick = |d: usize| match block_size {
+            1 => 0,
+            bs => d / bs + (d % bs > 1) as usize,
+        };
+        BlockCount {
+            all: dims.iter().map(|d| d.div_ceil(block_size)).product(),
+            thick: dims.iter().map(|&d| thick(d)).product(),
+        }
+    }
+}
+
 /// One block of a [`Padded`] grid; `next` moves to the following block in row-major order.
 #[derive(Clone, Debug)]
 pub struct Block<const N: usize> {

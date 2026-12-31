@@ -92,7 +92,7 @@ impl<E: Encoder + Default> Encoder for SegmentedEncoder<E> {
         Ok(())
     }
 
-    fn load(&mut self, r: &mut Reader) -> Result<()> {
+    fn load(&mut self, r: &mut Reader, max_bins: usize) -> Result<()> {
         self.segments.clear();
         self.sizes.clear();
         self.encoders.clear();
@@ -103,14 +103,18 @@ impl<E: Encoder + Default> Encoder for SegmentedEncoder<E> {
         if count > self.max_segments {
             return corrupt("SegmentedEncoder: more segments than the data has");
         }
+        let mut left = max_bins as u64;
         for _ in 0..count {
             let size = read_varint(r)?;
-            if size > i32::MAX as u64 {
-                return corrupt("SegmentedEncoder: a segment length beyond INT_MAX");
+            if size > left.min(i32::MAX as u64) {
+                self.sizes.clear();
+                self.encoders.clear();
+                return corrupt("SegmentedEncoder: segments longer than the data");
             }
+            left -= size;
             if size > 0 {
                 let mut e = E::default();
-                if let Err(e) = e.load(r) {
+                if let Err(e) = e.load(r, size as usize) {
                     self.sizes.clear();
                     self.encoders.clear();
                     return Err(e);
@@ -164,7 +168,7 @@ mod tests {
         enc.encode(&bins, &mut buf).unwrap();
         let mut dec = SegmentedEncoder::<HuffmanEncoder>::new(12);
         let mut r = Reader::new(&buf);
-        dec.load(&mut r).unwrap();
+        dec.load(&mut r, 1000).unwrap();
         assert_eq!(dec.decode(&mut r, bins.len()).unwrap(), bins);
         assert_eq!(r.remaining(), 0);
     }

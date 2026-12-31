@@ -14,7 +14,7 @@ impl Encoder for BypassEncoder {
         out.put_slice(bins);
         Ok(())
     }
-    fn load(&mut self, _: &mut Reader) -> Result<()> {
+    fn load(&mut self, _: &mut Reader, _: usize) -> Result<()> {
         Ok(())
     }
     fn decode(&self, r: &mut Reader, n: usize) -> Result<Vec<i32>> {

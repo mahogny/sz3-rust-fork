@@ -1,7 +1,7 @@
 use std::marker::PhantomData;
 
 use super::{Kernel, Predictor};
-use crate::blockwise::Block;
+use crate::blockwise::{Block, BlockCount};
 use crate::bytes::{ByteWriter, Reader};
 use crate::encoder::{Encoder, HuffmanEncoder};
 use crate::error::{Result, corrupt};
@@ -129,17 +129,17 @@ impl<T: SzFloat, const N: usize, E: Encoder + Default> Predictor<T, N> for Regre
         Ok(())
     }
 
-    fn load(&mut self, r: &mut Reader, max_blocks: usize) -> Result<()> {
+    fn load(&mut self, r: &mut Reader, blocks: BlockCount) -> Result<()> {
         let n = r.u64()?;
-        if n > ((N + 1) as u64).saturating_mul(max_blocks as u64) {
+        if n > ((N + 1) as u64).saturating_mul(blocks.thick as u64) {
             return corrupt("more regression coefficients than blocks");
         }
         if n > 0 {
             self.quantizer_independent.load(r)?;
             self.quantizer_liner.load(r)?;
             let mut enc = E::default();
-            enc.load(r)?;
             let n = usize::try_from(n).or_else(|_| corrupt("coefficient count overflows"))?;
+            enc.load(r, n)?;
             self.coeff_bins = enc.decode(r, n)?;
             self.current_coeffs = [T::ZERO; 5];
             self.coeff_index = 0;

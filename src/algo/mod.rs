@@ -110,8 +110,8 @@ impl<T: SzFloat, const N: usize> Predictor<T, N> for BoxedPredictor<T, N> {
     fn save(&mut self, out: &mut Vec<u8>) -> Result<()> {
         self.0.save(out)
     }
-    fn load(&mut self, r: &mut crate::bytes::Reader, max_blocks: usize) -> Result<()> {
-        self.0.load(r, max_blocks)
+    fn load(&mut self, r: &mut crate::bytes::Reader, blocks: crate::blockwise::BlockCount) -> Result<()> {
+        self.0.load(r, blocks)
     }
     fn padding(&self) -> usize {
         self.0.padding()

@@ -3,7 +3,7 @@
 use numpy::{IntoPyArray, PyArray1, PyArrayDyn, PyArrayMethods};
 use pyo3::exceptions::{PyOverflowError, PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::PyTuple;
+use pyo3::types::{PyDict, PyTuple};
 use sz3::{Config, SzData};
 
 fn err(e: sz3::Error) -> PyErr {
@@ -43,17 +43,20 @@ fn dims_from(args: &Bound<'_, PyTuple>) -> PyResult<Vec<usize>> {
 #[pymethods]
 impl SzConfig {
     #[new]
+    #[pyo3(signature = (*_args, **_kwargs))]
+    fn new(_args: &Bound<'_, PyTuple>, _kwargs: Option<&Bound<'_, PyDict>>) -> PyResult<Self> {
+        // The arguments are __init__'s, which subclasses may define with others.
+        Ok(SzConfig {
+            conf: Config::new(&[1]).map_err(err)?,
+        })
+    }
+
     #[pyo3(signature = (*args))]
-    fn new(args: &Bound<'_, PyTuple>) -> PyResult<Self> {
-        let mut c = SzConfig {
-            conf: Config::default(),
-        };
+    fn __init__(slf: &Bound<'_, Self>, args: &Bound<'_, PyTuple>) -> PyResult<()> {
         if args.is_empty() {
-            c.conf.set_dims(&[1]).map_err(err)?;
-        } else {
-            c.conf.set_dims(&dims_from(args)?).map_err(err)?;
+            return Ok(());
         }
-        Ok(c)
+        Self::set_dims(slf, args)
     }
 
     /// Set dimensions: a tuple/list or individual integers.

@@ -2,7 +2,7 @@
 
 - Format: 1
 - Upstream: SZ3 3.4.0, commit 36430a96a491484f1774ec3e256d9573cc35e410
-- Audited: 2026-12-31, 2 rounds
+- Audited: 2026-12-31, 3 rounds
 - Not covered: the ParaView reader, which is not ported, big-endian and 32-bit targets
 
 ### SZ3-B001: ALGO_LORENZO_REG writes streams that cannot be decompressed
@@ -83,10 +83,13 @@ when they are given.
 The counts of bins, predictor selections and regression coefficients come from the stream and are not compared with the
 number of elements. A code table with a single symbol takes no payload, so nothing else limits them.
 
+The number of symbols in the code table is not compared with them either. Tables of equal bits compress very well: an
+ALGO_NOPRED stream of 901 bytes for 4 MB of values takes 1.4 GB.
+
 Reproduction: an ALGO_NOPRED stream of 97 bytes for 63x31 values, with the bin count overwritten by a huge number, did
 not finish in 10 seconds. The same limit is missing for the selection count (source only).
 
-Suggested fix: refuse more bins than elements, and more selections than blocks.
+Suggested fix: refuse more bins than elements, more selections than blocks, and more symbols than bins.
 
 ### SZ3-B005: A block size of 0 never ends
 - Type: validation (CWE-835)
@@ -226,21 +229,22 @@ Reproduction: 1000 `int64_t` values `(i % 8) * 2^45 + (i % 7 == 0)`, ABS 2^47, A
 
 Suggested fix: use the largest `double` below `floor(bound) + 0.5` where the sum reaches it.
 
-### SZ3-B014: The interpolation block size of a stream can overflow to 0
-- Type: integer (CWE-190)
-- Effect: crash
-- Trigger: malformed-file
-- Severity: medium
+### SZ3-B014: The stride of interpolation levels above 32 is computed in 32 bits
+- Type: portability (CWE-758)
+- Effect: unknown
+- Trigger: rare-valid-input
+- Severity: unknown
 - Security: no
 - Evidence: read
-- Location: include/SZ3/decomposition/InterpolationDecomposition.hpp:74, decompress
+- Location: include/SZ3/decomposition/InterpolationDecomposition.hpp:73 and :136
 - Upstream: found in 36430a96a491; latest checked: 36430a96a491 (2026-12-31); reported: no
 - Port: fixed
 
-The block size is read from the stream and only checked for being even and not 0. Multiplied by the stride of a level it
-can wrap to 0, by which the dimensions are then divided. It takes a dimension above 2^32 and a block size of 2^31.
+`size_t stride = 1U << (level - 1)` shifts an `unsigned int`, which is undefined from level 33. That takes a dimension above
+2^32 and an `interpAnchorStride` of 0. On ARM, level 33 gives a stride of 1 instead of 2^32, so points are visited again.
+UBSan reports the expression on its own; data of that size was not tried.
 
-Suggested fix: refuse block sizes other than 32, the only one that is written.
+Suggested fix: `size_t(1) << (level - 1)`.
 
 ### SZ3-B015: Dimensions of 1 in a stream multiply the memory to decompress it
 - Type: resource (CWE-400)
@@ -334,7 +338,7 @@ For types that are neither integer nor floating point, such as h5py's `bool`, th
 `cd_values` at 0 and stored all chunks raw. Only raw chunks of less than 160 bytes are recognized.
 
 Reproduction: a file made by hand after the 3.3.2 source: `bool`, chunks of 1000. "chunk is not in a data format this
-SZ3 reads". The 3.3.2 filter itself was not run.
+SZ3 reads". Files written by the 3.3.2 filter itself behave the same.
 
 Suggested fix: pass chunks without SZ3's magic number through when `cd_values` hold an element count of 0.
 
@@ -353,15 +357,142 @@ The distance of the largest value from the first level, in levels, is converted 
 value, or one like 1e30 that the sample missed, exceeds it.
 
 ### SZ3-B022: The mdz functions do not compare the dimensions with the element count
-- Type: validation (CWE-125)
-- Effect: memory-read
+- Type: validation (CWE-787)
+- Effect: memory-write
 - Trigger: api
 - Severity: medium
 - Security: no
-- Evidence: read
+- Evidence: sanitizer
+- Location: tools/mdz/include/mdz.hpp:484, MDZ_Compress
+- Upstream: found in 36430a96a491; latest checked: 36430a96a491 (2026-12-31); reported: no
+- Port: fixed
+
+The 3-D version sizes a buffer by `num` and fills it by the dimensions. A `Config` with dimensions {30, 300, 3} whose
+`num` was set to 100 by hand: heap-buffer-overflow, a write. The command line tool always sets both.
+
+### SZ3-B023: Integers compressed by SZ3 3.3.2 decompress to wrong values
+- Type: validation
+- Effect: wrong-result
+- Trigger: rare-valid-input
+- Severity: medium
+- Security: no
+- Evidence: reproduced
+- Location: include/SZ3/api/impl/SZImpl.hpp, SZ_decompress_impl
+- Upstream: found in 36430a96a491; latest checked: 36430a96a491 (2026-12-31); reported: no
+- Port: fixed
+
+3.3.2 coded integers in their own type, 3.4.0 codes them as floating point. The changelog says that older integer data
+decompresses only with older versions, but nothing refuses it. Lossless data is affected too.
+
+Reproduction: `int64_t` datasets written by the 3.3.2 HDF5 filter with default settings and read by the current one:
+errors of 89 to 231 on values from 10 to 90, without a message. Smaller types mostly fail with an error about damaged
+data.
+
+Suggested fix: refuse integers in data versions before 3.4.0, except lossless data, which can be copied.
+
+### SZ3-B024: The HDF5 filter passes on damaged chunks of less than 160 bytes
+- Type: validation (CWE-125)
+- Effect: memory-read
+- Trigger: malformed-file
+- Severity: medium
+- Security: possible
+- Evidence: reproduced
+- Location: tools/H5Z-SZ3/src/H5Z_SZ3.cpp:293, H5Z_filter_sz3_impl
+- Upstream: found in 36430a96a491; latest checked: 36430a96a491 (2026-12-31); reported: no
+- Port: fixed
+
+A chunk without SZ3's magic number is taken for one that 3.3.2 stored raw if it is short. 3.3.2 did so only for chunks
+of fewer than 20 elements, which `cd_values` tell.
+
+Reproduction: 100 bytes of value 1 as the chunk of a dataset with chunks of 30 million floats: h5py crashes (SIGBUS).
+Valid chunks can be this short: with one bit of the magic number flipped, the chunk of 1 million zeros is read as
+garbage without an error.
+
+Suggested fix: pass a chunk through only if `cd_values` are in 3.3.2's layout and give fewer than 20 elements.
+
+### SZ3-B025: The HDF5 filter reads chunks made by the library as float
+- Type: validation
+- Effect: wrong-result
+- Trigger: rare-valid-input
+- Severity: medium
+- Security: no
+- Evidence: reproduced
+- Location: tools/H5Z-SZ3/src/H5Z_SZ3.cpp:316, H5Z_filter_sz3_impl
+- Upstream: found in 36430a96a491; latest checked: 36430a96a491 (2026-12-31); reported: no
+- Port: fixed
+
+The type comes from the chunk, but only the filter stores it there. In streams of the library, `sz3` and pysz it is
+always 0, `float`.
+
+Reproduction: compress `int32` values with pysz, store the result with h5py's `write_direct_chunk` and read it: the bits
+of floats, without an error.
+
+Suggested fix: take the type from `cd_values`.
+
+### SZ3-B026: mdz aborts on trajectories of 2 to 4 atoms
+- Type: error-handling (CWE-248)
+- Effect: crash
+- Trigger: rare-valid-input
+- Severity: medium
+- Security: no
+- Evidence: reproduced
 - Location: tools/mdz/include/mdz.hpp, MDZ_Compress
 - Upstream: found in 36430a96a491; latest checked: 36430a96a491 (2026-12-31); reported: no
 - Port: fixed
 
-A `Config` whose `num` was set by hand to another number than its dimensions give makes them read past the data. The
-command line tool always sets both.
+The output may take twice the size of the data. A sample of 10 frames of so few atoms needs more for its code tables,
+and the `std::length_error` is not caught.
+
+Reproduction: a random walk of 10000 frames of 3 atoms: `mdz walk.f32 -3 10000 3 3 -r 1e-3`.
+
+Suggested fix: add a constant to the size.
+
+### SZ3-B027: The error statistics of integers overflow
+- Type: integer (CWE-190)
+- Effect: wrong-result
+- Trigger: option
+- Severity: medium
+- Security: no
+- Evidence: reproduced
+- Location: include/SZ3/utils/Statistic.hpp:98, verify
+- Upstream: found in 36430a96a491; latest checked: 36430a96a491 (2026-12-31); reported: no
+- Port: fixed
+
+Values are squared in their own type, which overflows `int32_t` above 46340. `sz3 -I 32 -a` on values up to 130000
+prints `normErr_norm = 0.000166`; it is 0.000104. `float` data around 1e20 has the same problem.
+
+Suggested fix: convert to `double` first.
+
+### SZ3-B028: sz3 deletes its output if that is named like its temporary file
+- Type: logic
+- Effect: false-success
+- Trigger: option
+- Severity: medium
+- Security: no
+- Evidence: reproduced
+- Location: tools/sz3/sz3.cpp:416-420 and :530
+- Upstream: found in 36430a96a491; latest checked: 36430a96a491 (2026-12-31); reported: no
+- Port: fixed
+
+With `-i in -o out` the compressed data goes to `in.sz.tmp`, which is removed at the end. `-o in.sz.tmp` is reported as
+written, and gone.
+
+Suggested fix: refuse that name.
+
+### SZ3-B029: The time series decomposition reads before its buffer
+- Type: memory (CWE-125)
+- Effect: memory-read
+- Trigger: api
+- Severity: medium
+- Security: no
+- Evidence: sanitizer
+- Location: include/SZ3/decomposition/TimeSeriesDecomposition.hpp:55 and :104
+- Upstream: found in 36430a96a491; latest checked: 36430a96a491 (2026-12-31); reported: no
+- Port: fixed
+
+The first frame is padded for the predictor, but not for the Lorenzo predictor used where that declines a block.
+
+Reproduction: regression as the only predictor, 5 x 10 `double`, block size 1, no reference frame: heap-buffer-overflow, a
+read of 8 bytes. `mdz` does not use such a configuration.
+
+Suggested fix: pad for both, as `BlockwiseDecomposition` does.

@@ -59,3 +59,16 @@ def test_config_used_as_in_pysz(tmp_path):
         conf.loadcfg(str(ini))
     with pytest.raises(RuntimeError):
         conf.loadcfg(str(tmp_path / "missing.ini"))
+
+
+def test_subclass_with_its_own_init():
+    class Mine(szConfig):
+        def __init__(self, eb, shape=None):
+            super().__init__() if shape is None else super().__init__(shape)
+            self.absErrorBound = eb
+
+    assert Mine(1e-2).absErrorBound == 1e-2
+    assert Mine(eb=7).dims == (1,)
+    assert Mine(1, shape=(3, 4)).dims == (3, 4)
+    with pytest.raises(TypeError):
+        szConfig(shape=(3, 4))
