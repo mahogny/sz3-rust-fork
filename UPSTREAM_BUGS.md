@@ -303,15 +303,16 @@ Reproduction: `sz3 -f -1 8192 -i in.f32 -z /nonexist/z -M ABS 1e-3` prints the c
 ### SZ3-B018: sz3 crashes when asked to decompress without a compressed file
 - Type: validation (CWE-476)
 - Effect: crash
-- Trigger: invalid-option
-- Severity: low
+- Trigger: option
+- Severity: medium
 - Security: no
 - Evidence: reproduced
 - Location: tools/sz3/sz3.cpp, main
 - Upstream: found in 36430a96a491; latest checked: 36430a96a491 (2026-12-31); reported: no
 - Port: fixed
 
-`sz3 -f -1 8192 -i in.f32 -x` passes a null path on and ends with a segmentation fault.
+`sz3 -f -1 8192 -i in.f32 -M ABS 1e-3 -z -x`, with the default names, writes `in.f32.sz`, passes a null path on and ends
+with a segmentation fault. So does `-x` without `-z`.
 
 ### SZ3-B019: mdz accepts files shorter than the given dimensions
 - Type: validation

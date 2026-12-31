@@ -416,7 +416,7 @@ impl Config {
 /// The number at the start of `s`, as C's `strtod` reads it: after white space, a decimal or
 /// hexadecimal number, infinity or NaN. `None` if there is none.
 pub fn strtod(s: &str) -> Option<f64> {
-    let s = s.trim_start_matches([' ', '\t', '\n', '\x0b', '\x0c', '\r']);
+    let s = trim_c(s);
     let (negative, s) = match s.as_bytes().first()? {
         b'-' => (true, &s[1..]),
         b'+' => (false, &s[1..]),
@@ -523,8 +523,13 @@ fn stod(s: &str) -> Option<f64> {
 }
 
 /// `std::stoi`: the integer at the start of `s`, if it fits.
+/// Strips what C's `isspace` does.
+fn trim_c(s: &str) -> &str {
+    s.trim_start_matches([' ', '\t', '\n', '\x0b', '\x0c', '\r'])
+}
+
 fn stoi(s: &str) -> Option<i32> {
-    let s = s.trim_start();
+    let s = trim_c(s);
     let sign = s.starts_with(['+', '-']) as usize;
     let digits = s[sign..].bytes().take_while(|c| c.is_ascii_digit()).count();
     s[..sign + digits].parse().ok()

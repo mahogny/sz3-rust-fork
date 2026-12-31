@@ -317,25 +317,14 @@ pub fn compress_omp<F: SzFloat>(
         dispatch_compress(&mut c, chunk, &mut buf, cap)?;
         Ok((c, buf))
     };
-    let results: Vec<Result<(Config, Vec<u8>)>> = std::thread::scope(|s| {
-        let compress_chunk = &compress_chunk;
-        let handles: Vec<_> = (0..nt)
-            .map(|i| {
-                std::thread::Builder::new()
-                    .spawn_scoped(s, move || compress_chunk(i))
-                    .map_err(|_| i)
-            })
-            .collect();
-        handles
-            .into_iter()
-            .map(|h| match h {
-                Ok(h) => h.join().unwrap_or_else(|p| std::panic::resume_unwind(p)),
-                // The system refused another thread.
-                Err(i) => compress_chunk(i),
-            })
-            .collect()
-    });
-    let chunks = results.into_iter().collect::<Result<Vec<_>>>()?;
+    let mut chunks: Vec<Option<(Config, Vec<u8>)>> = with_room(nt)?;
+    chunks.resize_with(nt, || None);
+    let jobs = chunks.iter_mut().enumerate().collect();
+    run_parallel(jobs, nt, |(i, slot)| {
+        *slot = Some(compress_chunk(i).map_err(|e| (i, e))?);
+        Ok(())
+    })?;
+    let chunks: Vec<_> = chunks.into_iter().flatten().collect();
     let header: usize = 4 + nt * 8 + chunks.iter().map(|(c, _)| c.size_est()).sum::<usize>();
     let total: usize = chunks.iter().map(|(_, b)| b.len()).sum();
     if header + total > cap {
@@ -469,6 +458,9 @@ fn load_config(conf: &mut Config, r: &mut Reader) -> Result<()> {
 }
 
 /// Decompresses an SZ3 stream; returns its configuration and the values.
+///
+/// `T` must be the type that was compressed. SZ3's streams do not store it (`data_type` is only set in
+/// the chunks of the HDF5 filter), so another type gives wrong values or an error.
 pub fn decompress<T: SzData>(cmp: &[u8]) -> Result<(Config, Vec<T>)> {
     let mut conf = Config::default();
     let out = decompress_with(&mut conf, cmp)?;
@@ -476,7 +468,7 @@ pub fn decompress<T: SzData>(cmp: &[u8]) -> Result<(Config, Vec<T>)> {
 }
 
 /// As [`decompress`], loading the stream's configuration over `conf`, which keeps the settings the
-/// stream does not store. An error leaves `conf` as it was.
+/// stream does not store. An error leaves `conf` as it was. `T` must be the type that was compressed.
 pub fn decompress_with<T: SzData>(conf: &mut Config, cmp: &[u8]) -> Result<Vec<T>> {
     let (mut c, payload) = read_stream(conf.clone(), cmp)?;
     let out = decompress_payload::<T>(&mut c, payload)?;
@@ -659,14 +651,15 @@ fn decompress_omp<F: SzFloat>(conf: &Config, cmp: &[u8], out: &mut [F]) -> Resul
     Ok(())
 }
 
-/// Runs the jobs in order on up to `threads` threads, this one included. After an error no more are
+/// Runs the jobs in order on up to `threads` threads, this one included, and no more than there are cores. After an error no more are
 /// started; the error of the first job that failed is returned.
 fn run_parallel<J: Send>(
     jobs: Vec<J>,
     threads: usize,
     run: impl Fn(J) -> std::result::Result<(), (usize, Error)> + Sync,
 ) -> Result<()> {
-    let extra = threads.min(jobs.len()).saturating_sub(1);
+    let cores = std::thread::available_parallelism().map_or(threads, |n| n.get());
+    let extra = threads.min(cores).min(jobs.len()).saturating_sub(1);
     let queue = Mutex::new(jobs.into_iter());
     let next = || queue.lock().unwrap_or_else(|e| e.into_inner()).next();
     let failed = AtomicBool::new(false);

@@ -549,3 +549,13 @@ fn decompositions_refuse_other_shapes_than_they_were_made_for() {
     assert!(d.compress(&of(40), &mut [0.0; 240]).is_err());
     assert!(d.compress(&of(50), &mut [0.0; 300]).is_ok());
 }
+
+#[test]
+fn levels_beyond_the_largest_int_do_not_overflow() {
+    let mut c = sz3::mdz::ExaaltCompressor::<f32>::new(sz3::quantizer::LinearQuantizer::new(1e-3, 32768), 1);
+    c.set_level(0.0, 1.0, i32::MAX);
+    assert!(
+        c.compress(&sz3::Config::default(), &mut [], &mut Vec::new(), 100)
+            .is_err()
+    );
+}

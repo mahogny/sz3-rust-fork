@@ -105,11 +105,13 @@ See SZ3-B028.
 The rest are small buffers, and lists that grow while compressing, such as those of unpredictable values and of BioMD's
 symbols.
 
-### SZ3-D012: sz3 keeps a file name when an option is repeated without one
+### SZ3-D012: sz3 treats repeated options differently
 - Reason: safety
 - Output: none
 - Upstream: `-o my.out -x` forgets `my.out` and writes to the default name, or crashes. `-z` is the same
 - Here: writes to `my.out`
+
+Of repeated dimensions the last option counts. The original keeps the rest of a longer one before it, and fails.
 
 ### SZ3-D013: The HDF5 filter cannot be set twice without settings for the second
 - Reason: safety

@@ -6,6 +6,9 @@ use crate::types::SzFloat;
 
 /// max - min, computed in `T` as SZ3 does: a NaN never displaces an extreme, and a NaN first
 /// value poisons both.
+///
+/// # Panics
+/// If `data` is empty.
 pub fn data_range<T: SzFloat>(data: &[T]) -> T {
     // Eight independent lanes so the comparisons vectorize; max and min do not depend on the order.
     const L: usize = 8;
@@ -39,6 +42,7 @@ fn max(a: f64, b: f64) -> f64 {
     if a < b { b } else { a }
 }
 
+/// `n!`, for `n` up to 20.
 pub fn factorial(n: usize) -> usize {
     (1..=n).product::<usize>().max(1)
 }
@@ -52,6 +56,9 @@ pub fn abs_eb_from_psnr(psnr: f64, threshold: f64, value_range: f64) -> f64 {
 
 /// Turns any error bound mode into an absolute bound (`calAbsErrorBound`). `range` > 0 skips
 /// computing the value range.
+///
+/// # Panics
+/// If `data` is empty or shorter than the dimensions of `conf`.
 pub fn cal_abs_error_bound<T: SzFloat>(conf: &mut Config, data: &[T], range: Option<T>) -> Result<()> {
     if conf.error_bound_mode == eb::ABS {
         return Ok(());

@@ -53,7 +53,7 @@ impl<T: SzFloat> ExaaltCompressor<T> {
     pub fn set_level(&mut self, start: f32, offset: f32, num: i32) {
         self.level_start = start;
         self.level_offset = offset;
-        self.level_num = num + 200;
+        self.level_num = num.saturating_add(200);
     }
 
     #[inline]
@@ -83,6 +83,9 @@ impl<T: SzFloat> ExaaltCompressor<T> {
             ));
         }
         let num = conf.num;
+        if num == 0 {
+            return Err(Error::InvalidArgument("no data".into()));
+        }
         let mut quant = vec![0i32; num];
         let mut pred = vec![0i32; num];
         let ln = self.level_num;
