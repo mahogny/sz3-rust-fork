@@ -835,6 +835,9 @@ ignores `-A`, which the help says overwrites the file, as there is no `-M`. `mdz
 `-i in -z z -o out -A 1e-6` without `-M` decompresses a `z` from before. A file with nothing but `RelErrorBound = 1e-6`
 gives ABS 1e-3.
 
+Upstream says that ignoring `-A` and the like without `-M` is by design, and that the help will say so
+(https://github.com/szcompressor/SZ3/issues/187, 2026-10-13). The port differs there on purpose. The rest is not reported.
+
 Suggested fix: refuse a number after these two modes, modes whose bounds come neither from an option nor from the
 configuration file, and bounds that the mode does not use. Apply `-A`, `-R`, `-S` and `-N` with `-c` and no `-M` too,
 and refuse them without either.
