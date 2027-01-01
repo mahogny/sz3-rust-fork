@@ -2,7 +2,7 @@
 
 - Format: 1
 - Upstream: SZ3 3.4.0, commit 36430a96a491484f1774ec3e256d9573cc35e410
-- Audited: 2026-12-31, 15 rounds
+- Audited: 2027-01-01, 16 rounds
 - Not covered: none known
 
 Streams are byte-identical for the same input, settings and zstd version (1.5.7), except as listed here and for
@@ -29,9 +29,9 @@ Only the choice of levels is affected, and with it the ratio, by less than 1% in
 - Here: an error
 
 `mdz` also refuses dimensions and batch sizes such as `5x`, which SZ3 reads as 5, and a batch size of -1. `sz3 -I 64x`
-is refused too. Error bounds may be followed by other text, as in SZ3. Also refused
-are error bound modes without a bound, bounds that the mode does not use (SZ3-B044), and unknown names in a
-configuration file (SZ3-B045).
+is refused too. Error bounds may be followed by other text, as in SZ3. Also refused are error bound modes without a
+bound, bounds that the mode does not use, two bounds for one mode (SZ3-B044), unknown names in a configuration file
+(SZ3-B045), and options of `mdz` in the place of the bound that are neither `-a` nor `-r`.
 
 ### SZ3-D004: A quantbin_cnt of INT_MIN wraps
 - Reason: portability
@@ -146,9 +146,10 @@ changes the first bytes of the chunk: reading starts with the second, and looks 
 - Upstream: one frame
 - Here: a frame for each 2 GiB
 
-zstd-pure-rs 0.4.0 writes wrong data for what follows the first 4 GiB of its input, without an error. The limit applies
-to what SZ3 passes to zstd, which is about the size of the data at most, or of a chunk with OpenMP. SZ3 reads such
-streams. Streams of this size written before 2026-12-31 may be damaged beyond repair: compress the data again.
+zstd-pure-rs 0.4.0 writes wrong data for what follows the first 4 GiB of its input, without an error. This is fixed in
+its repository, but not yet released. The limit applies to what SZ3 passes to zstd, which is about the size of the data
+at most, or of a chunk with OpenMP. SZ3 reads such streams. Streams of this size written before 2026-12-31 may be
+damaged beyond repair: compress the data again.
 
 ### SZ3-D016: Side information of several arrays in one stream is refused
 - Reason: safety

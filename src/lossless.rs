@@ -33,7 +33,7 @@ mod backend {
     const MAX_FRAME: u64 = 1 << 32;
 
     /// Inputs up to this size share a context, whose setup would take longer than compressing them.
-    /// That of a large input would keep much memory.
+    /// At this size a thread keeps up to 1.2 MB at level 3; that of a large input would keep more.
     const SMALL: usize = 1 << 18;
     /// A context counts the bytes of all its inputs. It is replaced long before that nears the 4 GiB
     /// of MAX_FRAME.

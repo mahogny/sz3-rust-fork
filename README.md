@@ -7,12 +7,12 @@ This is a fork of [jpcoding/sz3-rust](https://github.com/jpcoding/sz3-rust) by P
 port. The fork, by Johan Henriksson, follows SZ3 up to commit 36430a9 (after 3.4.0), replaces the C zstd
 library with [zstd-pure-rs](https://crates.io/crates/zstd-pure-rs), and hardens the code.
 
+* 2027-01-01: 0.2.0. Hardened in 16 audit rounds: fixes for damaged streams (panics, hangs, memory use), streams that
+  could not be read back, very large bounds, the tools and the bindings. 1.34x as fast as C++ SZ3 when decompressing on
+  an Apple M5 Pro, and equally fast when compressing.
+  * API: `Config::new` and `set_dims` return a `Result`. `sz3` and `mdz` refuse error bounds they used to ignore.
 * 2026-12-31: Arrays above 4 GiB could be damaged without an error, because of a bug in zstd-pure-rs 0.4.0. This is
   avoided now, but such data has to be compressed again (SZ3-D015).
-* 2026-12-31: Hardening is in progress. Fifteen audit rounds are done and their findings are fixed:
-  panics, long run times and memory use on damaged streams, `ALGO_LORENZO_REG` streams that could not be read
-  back, integers beyond very large error bounds, and problems in the tools and bindings. OpenMP streams
-  are decompressed in parallel. API: `Config::new` and `set_dims` return a `Result`.
 
 Known bugs of SZ3 are listed in [UPSTREAM_BUGS.md](UPSTREAM_BUGS.md), differences in
 [DEVIATIONS.md](DEVIATIONS.md).
@@ -26,7 +26,7 @@ Known bugs of SZ3 are listed in [UPSTREAM_BUGS.md](UPSTREAM_BUGS.md), difference
   zstd version, and up to 4 GiB). See [Verification](#verification).
 * **Fast.** Single-threaded, faster than C++ SZ3 overall on AMD Zen 4 and Intel Alder Lake
   (1.06–1.11× compression, 1.34–1.35× decompression, and half the peak memory when decompressing
-  interpolation streams); see [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
+  interpolation streams), measured before the hardening; see [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 * **Safe.** No `unsafe`; damaged or hostile streams return an error instead of panicking or
   allocating without bound.
 

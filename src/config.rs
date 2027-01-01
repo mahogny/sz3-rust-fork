@@ -383,7 +383,7 @@ impl Config {
             let f = |v: &str| stod(v).ok_or_else(|| num_err(&key, v));
             let i = |v: &str| stoi(v).ok_or_else(|| num_err(&key, v));
             // Numbers may be followed by a comment, so names may too.
-            let word = trim(value.split('#').next().unwrap_or(""));
+            let word = trim(value.split(['#', ';']).next().unwrap_or(""));
             let parse_bool = |_: &str| match word.to_lowercase().as_str() {
                 "true" | "1" | "yes" | "on" => Ok(true),
                 "false" | "0" | "no" | "off" => Ok(false),

@@ -9,7 +9,7 @@
 //! every platform writes the same bytes.
 
 use std::hash::{BuildHasher, Hasher, RandomState};
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::{BinStream, Encoder};
 use crate::bytes::{ByteWriter, Reader};
@@ -28,8 +28,16 @@ struct BinHash {
 
 impl Default for BinHash {
     fn default() -> Self {
-        static SEED: OnceLock<u64> = OnceLock::new();
-        let seed = *SEED.get_or_init(|| RandomState::new().hash_one(0));
+        // Not a OnceLock: a process forked while another thread sets that would wait for ever.
+        static SEED: AtomicU64 = AtomicU64::new(0);
+        let mut seed = SEED.load(Ordering::Relaxed);
+        if seed == 0 {
+            let new = RandomState::new().hash_one(0) | 1;
+            seed = match SEED.compare_exchange(0, new, Ordering::Relaxed, Ordering::Relaxed) {
+                Ok(_) => new,
+                Err(other) => other,
+            };
+        }
         BinHash { seed, state: seed }
     }
 }

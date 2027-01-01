@@ -1,5 +1,28 @@
 # Benchmarks: sz3-rust vs C++ SZ3
 
+## Apple M5 Pro (version 0.2.0)
+
+2027-01-01, C++ SZ3 commit 36430a9 (Apple clang 21, `-O3`), Rust 1.101. Synthetic `float` data, ABS 1e-3, best of 5
+runs, single thread, seconds. `smooth` is 256x256x256, `noise` 128x256x256.
+
+```
+data    algo                  C++ comp  Rust comp   C++ dec   Rust dec
+smooth  ALGO_INTERP_LORENZO      0.085      0.074     0.075      0.044
+smooth  ALGO_LORENZO_REG         0.161      0.158     0.090      0.061
+smooth  ALGO_INTERP              0.087      0.079     0.078      0.050
+smooth  ALGO_NOPRED              0.086      0.101     0.075      0.066
+noise   ALGO_INTERP_LORENZO      0.049      0.051     0.044      0.040
+noise   ALGO_LORENZO_REG         0.073      0.068     0.053      0.038
+noise   ALGO_INTERP              0.054      0.054     0.053      0.045
+noise   ALGO_NOPRED              0.035      0.042     0.038      0.033
+total                            0.630      0.628     0.506      0.379
+```
+
+Slower than C++: some inputs with a last dimension of 2 to 5 (up to 1.3x), very noisy data (1.16x when compressing),
+and reading small HDF5 chunks (up to 1.27x).
+
+## SDRBench data (version 0.1.0, before the hardening)
+
 `scripts/bench.py`, best of 3 runs, single thread, times reported by each `sz3` tool for the
 compression and decompression calls. Both builds use zstd 1.5.7; every Rust stream is
 byte-identical to the C++ one (`same`). Speedup > 1 means Rust is faster.

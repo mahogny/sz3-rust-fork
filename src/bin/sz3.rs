@@ -10,7 +10,7 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use sz3::bytes::ByteWriter;
-use sz3::config::{EB_MAP, SZ3_DATA_VER, SZ3_VERSION, eb, enum_to_string, fmt_g_prec, match_enum, strtod};
+use sz3::config::{EB_MAP, SZ3_DATA_VER, SZ3_VERSION, algo, eb, enum_to_string, fmt_g_prec, match_enum, strtod};
 use sz3::{Config, SzData, compress, decompress_with, stats};
 
 fn usage() -> ! {
@@ -220,6 +220,8 @@ fn parse_args(argv: &[OsString]) -> Result<Args, String> {
                     return Err(format!("unknown error bound mode: {mode}"));
                 }
                 a.eb_mode = Some(mode);
+                // The last -M counts, and not with the bound of one before.
+                a.eb = None;
                 if let Some(p) = optional(i) {
                     a.eb = Some(parse_bound(&p.to_string_lossy())?);
                     i += 1;
@@ -248,6 +250,11 @@ fn parse_args(argv: &[OsString]) -> Result<Args, String> {
         a.compression = true;
         a.decompression = true;
         a.in_memory = true;
+    }
+    let bound = [a.abs, a.rel, a.psnr, a.norm].iter().any(Option::is_some);
+    if a.compression && a.in_path.is_some() && a.eb_mode.is_none() && a.con_path.is_none() && bound {
+        // Not taken for decompressing and comparing with the input, which needs no bound.
+        return Err("an error bound (-A, -R, -S, -N) needs its mode (-M) or a configuration file (-c)".into());
     }
     if a.in_path.is_none() || (a.eb_mode.is_none() && a.con_path.is_none()) {
         a.compression = false;
@@ -426,6 +433,11 @@ fn set_bounds(a: &Args, conf: &mut Config) -> Result<(), String> {
         (&mut conf.psnr_error_bound, defaults.psnr_error_bound),
         (&mut conf.l2norm_error_bound, defaults.l2norm_error_bound),
     ];
+    // A file that says nothing of bounds means ABS 1e-3, as sz3.config documents.
+    let nothing_said = a.eb_mode.is_none()
+        && conf.error_bound_mode == eb::ABS
+        && bounds.iter().all(|(bound, _)| bound.to_bits() == UNSET.to_bits());
+    let lossless = conf.cmpr_algo == algo::LOSSLESS;
     for (i, (bound, default)) in bounds.into_iter().enumerate() {
         let option = options[i];
         if given[i].is_some() && !used.contains(&i) {
@@ -434,8 +446,7 @@ fn set_bounds(a: &Args, conf: &mut Config) -> Result<(), String> {
         if let Some(v) = given[i] {
             *bound = v;
         } else if bound.to_bits() == UNSET.to_bits() {
-            // A file that says nothing of bounds means ABS 1e-3, as sz3.config documents.
-            if used.contains(&i) && (a.eb_mode.is_some() || conf.error_bound_mode != eb::ABS) {
+            if used.contains(&i) && !nothing_said && !lossless {
                 return Err(format!("the error bound mode {mode} needs a bound: {option}"));
             }
             *bound = default;

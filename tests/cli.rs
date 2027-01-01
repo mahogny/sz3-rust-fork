@@ -313,6 +313,7 @@ fn bounds_are_given_or_refused() {
         &["-M", "NORM", "-A", "1"],
         &["-M", "REL", "1e-4", "-R", "1e-6"],
         &["-M", "REL", "1e-4", "-A", "1e-6"],
+        &["-M", "ABS", "1e-4", "-M", "REL"],
         &["-A", "1e-6"],
         &["-c", &conf, "-R", "1e-6"],
         &["-c", &conf, "-M", "PSNR"],
@@ -348,12 +349,21 @@ fn bounds_are_given_or_refused() {
             (v(a) - v(b)).abs() > 1.1e-6
         });
     assert!(!far, "-A counts without -M");
+    // a bound without a mode is not taken for decompressing the file from before
+    let r = sz3(&[
+        "-f", "-i", INPUT, "-z", &z, "-o", &out, "-3", "8", "8", "128", "-A", "1e-6",
+    ]);
+    assert!(!r.status.success());
+    assert!(String::from_utf8_lossy(&r.stderr).contains("needs its mode"));
+    ok(&["-f", "-i", INPUT, "-z", &z, "-o", &out, "-3", "8", "8", "128", "-a"]);
     let global = |line: &str| format!("[GlobalSettings]\n{line}\n");
     for (text, message) in [
         (global("ErrorBoundMode = VR_REL"), "bad value"),
         (global("CmprAlgo = LOSSLESS"), "bad value"),
         (global("OpenMP = maybe"), "bad value"),
         (global("ErrorBoundMode = PSNR"), "needs a bound"),
+        (global("RelErrorBound = 1e-6"), "needs a bound"),
+        (global("ErrorBoundMode = ABS\nPSNRErrorBound = 90"), "needs a bound"),
         ("ErrorBoundMode = ABS\n".into(), "outside of its section"),
         (
             "[Global Settings]\nAbsErrorBound = 1\n".into(),
@@ -366,7 +376,7 @@ fn bounds_are_given_or_refused() {
         assert!(String::from_utf8_lossy(&r.stderr).contains(message), "{text}");
     }
     let mut c = sz3::Config::default();
-    let text = "\u{feff}[GlobalSettings]\nErrorBoundMode = rel # range\nOther = 1\n[AlgoSettings]\nLorenzo2ndOrder = Yes # on\n";
+    let text = "\u{feff}[GlobalSettings]\nErrorBoundMode = rel ; range\nOther = 1\n[AlgoSettings]\nLorenzo2ndOrder = Yes # on\n";
     c.load_ini(text).unwrap();
     assert!(c.error_bound_mode == sz3::config::eb::REL && c.lorenzo2);
     let before = c.clone();

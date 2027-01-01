@@ -2,7 +2,7 @@
 
 - Format: 1
 - Upstream: SZ3 3.4.0, commit 36430a96a491484f1774ec3e256d9573cc35e410
-- Audited: 2026-12-31, 15 rounds
+- Audited: 2027-01-01, 16 rounds
 - Not covered: the ParaView reader, which is not ported, big-endian and 32-bit targets
 
 ### SZ3-B001: ALGO_LORENZO_REG writes streams that cannot be decompressed
@@ -832,9 +832,12 @@ the others.
 Reproduction: 100000 `float`, a random walk, `-M ABS_OR_REL 1e-5`: the largest error is 1e-3, and the exit code 0. The
 same with `-M ABS_OR_REL -R 1e-5`. `-M PSNR` compresses for a PSNR of 0, with errors of 56. `-c sz3.config -A 1e-6`
 ignores `-A`, which the help says overwrites the file, as there is no `-M`. `mdz -A 1e-3` takes the bound as relative.
+`-i in -z z -o out -A 1e-6` without `-M` decompresses a `z` from before. A file with nothing but `RelErrorBound = 1e-6`
+gives ABS 1e-3.
 
 Suggested fix: refuse a number after these two modes, modes whose bounds come neither from an option nor from the
-configuration file, and bounds that the mode does not use. Apply `-A`, `-R`, `-S` and `-N` without `-M` too.
+configuration file, and bounds that the mode does not use. Apply `-A`, `-R`, `-S` and `-N` with `-c` and no `-M` too,
+and refuse them without either.
 
 ### SZ3-B045: Unknown names in a configuration file are ignored
 - Type: validation
