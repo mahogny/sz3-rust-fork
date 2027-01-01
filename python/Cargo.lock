@@ -197,7 +197,7 @@ dependencies = [
 
 [[package]]
 name = "pysz-rs"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "numpy",
  "pyo3",
@@ -249,7 +249,7 @@ dependencies = [
 
 [[package]]
 name = "sz3"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytemuck",
  "zstd-pure-rs",
